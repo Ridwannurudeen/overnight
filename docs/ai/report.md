@@ -1082,7 +1082,7 @@ Overnight market is `0xa803c8b8cd4251abf65c38911210eb8fc49118ac` (`0.0.11752481)
 The feed uses 60 seconds per day and 422 bps, with pinned creation/runtime proof.
 The original starter feed was preserved. Preparation completion is anchored at
 Hedera block 43979466. Historical verification confirmed Beta's
-2% haircut/99% threshold, 20,000 cash units, the agent's 100 cash units and
+2% haircut/99% threshold, 20,000 test dollars, the agent's 100 test dollars and
 11 free bills, zero outstanding debt, guardian mandate and lender allowlist,
 cash associations, bill control-list membership and account/signer identities.
 
@@ -1124,3 +1124,53 @@ publication. Those are the next live stages. A new scenario must reset only the
 dedicated feed clock rather than reuse its original constructor maturity.
 No starter setup was repeated. No web deployment, public push or submission
 occurred during this stage.
+
+
+## Task 9a live: parent and Beta are registered and discovered
+
+The authorized same-process registration command completed with exit 0 against
+93e09d8 after verified live preparation. GO=yes was scoped to the command and
+restored afterward. It created `overnight.eth` and `beta.overnight.eth` on
+Sepolia chain 11155111. The parent subregistry is `0xf63300aACEFb3647e17a0Fee6B3f74C6e4E3542d`;
+Beta's separate resolver is `0x012e6828c06aEd9512BBE43B1FC0B908fB6d14eB`. All eight reported
+transactions are successful, including one fee-token mint of 8000021
+raw units. That is a test-token amount, not a claim of fiat spending.
+
+Root independently checked chain 11155111, each exact receipt hash/status and
+its canonical mined block number/hash, then used the real generic
+`discoverLenders('overnight.eth')`. It returned exactly Beta, with no rejections:
+account `0xF8ef6A9C885F29Ef80e632aDD625940F55aA9CEa`, Hedera ID 0.0.11752489, market
+`0xa803c8b8cd4251abf65c38911210eb8fc49118ac`, rate485, haircut200, threshold9900,
+call floor9900, maximum principal2000000 cents and maximum term60 days. Its
+notice exactly matches the full Beta text selected by real calibration.
+No local lender list or fabricated offer supplied that result.
+
+| Phase | Receipt | Sepolia block |
+| --- | --- | --- |
+| `mint` | [success](https://sepolia.etherscan.io/tx/0x2b0ecbcd4efb6d92d780f7dde87ea1d530a4c729a8317b27e6645e6f6ad97012) | 12278512 |
+| `subregistry` | [success](https://sepolia.etherscan.io/tx/0xd8c7ba6505fe9aad2ec6af67dfbbc8ef8d7d3e669ae28301162b133ec9febed6) | 12278513 |
+| `resolver` | [success](https://sepolia.etherscan.io/tx/0x53a0804f764c2a1ad4fb7448e8cc4770257b3e48be45ba337adf9bcc4aff2c2d) | 12278514 |
+| `commit` | [success](https://sepolia.etherscan.io/tx/0x3484bdaed9daabe442ac0203f9d8afa630424146d30a9d4e8d0e7177f80ca917) | 12278515 |
+| `approve` | [success](https://sepolia.etherscan.io/tx/0x21cb2e1f7f6a87d47f58c2d45a2958d745015aa767a0987e6231d4b2a0e6ddc2) | 12278523 |
+| `register` | [success](https://sepolia.etherscan.io/tx/0xdae3804cb756ee64a1b58fd4cfa18a6ec1b2a312b7f47874913ef8c8c4dfc110) | 12278525 |
+| `beta-resolver` | [success](https://sepolia.etherscan.io/tx/0x3bd008ca1946c9097937aa7e83eb1002db13b7e6771f8fcdfac6a8237a0acd5c) | 12278526 |
+| `beta-register` | [success](https://sepolia.etherscan.io/tx/0xad165440348cf0973309672ca0779ab20b7ea3243534b88cd5a445122610ee0f) | 12278529 |
+
+The signing command checked historical raw records and exact lender grants,
+then current owner/pointers/generation and membership before saving the parent.
+The independent public discovery initially encountered the RPC error “header
+not found” on eth_getCode at a fresh head12278536. A diagnostic afterward
+confirmed that exact block and registry code were available at head12278543;
+only then was the read retried successfully. No signing command was repeated.
+This exposed a public-reader lag case for the next Task8b hardening: retain
+bounded latest-snapshot retries, not a finalized-head workaround or fabricated
+offer. Source verification and all receipt proofs remain recorded separately.
+
+Additional public Task8a checks confirmed all three numeric IDs and EVM addresses
+against fresh Mirror account responses. A historical ATS read at block43979444
+returned zero agent bills and at the confirmed issue block43979445 returned
+11. This verifies that the actual provider honors these historical bill-balance
+reads; it does not promise every future RPC backend will behave consistently.
+No private configuration or checkpoint was manually opened. The next stage is
+the real ENS-discovered thin slice and HCS evidence. No borrowing, hosted demo,
+public GitHub push or ETHGlobal submission has occurred yet.
