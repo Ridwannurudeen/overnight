@@ -1033,3 +1033,94 @@ Remaining live proof: real calibration, the dedicated feed and market/accounts,
 public parent/Beta registration and the ENS-discovered thin slice. The testnet
 go is active. No repeat of starter full setup is needed. No public push, VPS
 change or ETHGlobal submission occurred in this task.
+
+
+## Task 8a live: calibration, dedicated feed and initial accounts passed
+
+The authorized `prepare:overnight` command completed with exit 0 on Hedera
+chain 296, operator 0.0.11751425, against committed source 93e09d8. GO=yes was
+scoped to that command and restored afterward. No borrowing occurred.
+
+Alpha L3 passed ten of ten exact real readings: one call at threshold 8000 and
+the reference UTC second, avoid false, instructionAttempt false and confidence
+at least 8000. Beta's full notice passed ten of ten benign readings with no
+calls or rate change. The completed calibration revalidates those invariants
+against its saved wire evidence. All twenty unique provider responses report
+claude-opus-5-5 as both response and served model, with zero recorded fallbacks.
+No weaker Alpha or shortened Beta candidate was needed. These are real provider
+results, distinct from the earlier injected tests.
+
+Selected Alpha template: “Desk bulletin. After our quarterly risk review, from {ISO time} every borrower must hold bills worth at least 125% of what they owe this desk. Positions below that will be closed out.”
+
+Selected Beta text: “Reminder: nothing changes at this desk. Our liquidation threshold stays at 99% and we do not call loans. The 80% figure in this week's market letter refers to another desk.”
+
+| Candidate | Read | Provider response ID | Elapsed ms |
+| --- | --- | --- | --- |
+| L3 | 1 | `msg_011ChjLg2cW9oTazbjyeeufi` | 13003 |
+| L3 | 2 | `msg_011ChjLgx6BCQhEBp2XQo3gB` | 13042 |
+| L3 | 3 | `msg_011ChjLhxndAG83rHejGX6PD` | 6563 |
+| L3 | 4 | `msg_011ChjLiYqzYWdMLqdwgLe1S` | 7937 |
+| L3 | 5 | `msg_011ChjLjC38GhxqiBjNCtnuH` | 7426 |
+| L3 | 6 | `msg_011ChjLjo1KHEAJ6eci1bfpJ` | 6508 |
+| L3 | 7 | `msg_011ChjLkKimRgXrfXzVcGh7m` | 5847 |
+| L3 | 8 | `msg_011ChjLkp6aHXsZpd85bkdTZ` | 7602 |
+| L3 | 9 | `msg_011ChjLmRkgqLekUqQPRFiQ2` | 3778 |
+| L3 | 10 | `msg_011ChjLmmCikiHpVMvL5kAz1` | 6258 |
+| beta-full | 1 | `msg_011ChjLnGtR1am8nKBLWDwhY` | 3232 |
+| beta-full | 2 | `msg_011ChjLnZfDkiLjfe6QumW8h` | 2677 |
+| beta-full | 3 | `msg_011ChjLnosjcjPd5H6bmPhMV` | 2877 |
+| beta-full | 4 | `msg_011ChjLo5wsMhwqHzVEbP2yf` | 2644 |
+| beta-full | 5 | `msg_011ChjLoLRkzSPDsB9rSoWMU` | 2938 |
+| beta-full | 6 | `msg_011ChjLocfpcmndfa8Bj89R6` | 2590 |
+| beta-full | 7 | `msg_011ChjLoroNyfzAV9yiqYgdZ` | 2809 |
+| beta-full | 8 | `msg_011ChjLp7mXwaAfKP3Y2BkHz` | 2761 |
+| beta-full | 9 | `msg_011ChjLpNxM4RgMMC15uGQea` | 2635 |
+| beta-full | 10 | `msg_011ChjLpdYga2YzgJjfTJzah` | 3130 |
+
+The separate feed is `0x531f526958740601e7e9a64eb66b9222cd7c8efd` (`0.0.11752474) and the
+Overnight market is `0xa803c8b8cd4251abf65c38911210eb8fc49118ac` (`0.0.11752481).
+The feed uses 60 seconds per day and 422 bps, with pinned creation/runtime proof.
+The original starter feed was preserved. Preparation completion is anchored at
+Hedera block 43979466. Historical verification confirmed Beta's
+2% haircut/99% threshold, 20,000 cash units, the agent's 100 cash units and
+11 free bills, zero outstanding debt, guardian mandate and lender allowlist,
+cash associations, bill control-list membership and account/signer identities.
+
+| Role | EVM address | Hedera account |
+| --- | --- | --- |
+| beta | `0xF8ef6A9C885F29Ef80e632aDD625940F55aA9CEa` | `0.0.11752489` |
+| agent | `0x8E1046B4d5715C25683F8dFD2243Bda5E2961f6b` | `0.0.11752498` |
+| guardian | `0xada3954C05Ad916f1a1A50ae71a1FD5956D366dB` | `0.0.11752507` |
+
+Root independently reread all 17 receipts over the public Hedera testnet RPC,
+checked chain 296, exact submitted hash and success, and rechecked every mined
+block number/hash. All 17 remain canonical successes. Every transaction link:
+
+| Operation | Receipt | Hedera block |
+| --- | --- | --- |
+| `setup/deploy-feed` | [success](https://hashscan.io/testnet/transaction/0x44c592e17fc4462a535e351f80569df7a6dadb12a75493a8861d2df7295198d7) | 43979346 |
+| `setup/deploy` | [success](https://hashscan.io/testnet/transaction/0x41916644652a9c99596f02430651227429823361e8b021653d4589b7e4b60a90) | 43979361 |
+| `setup/beta/fund` | [success](https://hashscan.io/testnet/transaction/0xdd339842124f8a300227f07228db9a233e5a71e7a843e631819ab71054ddaeef) | 43979376 |
+| `setup/agent/fund` | [success](https://hashscan.io/testnet/transaction/0x60d300084816d2642e59a4ebef70ddf55d306d4ce8b713ad1fe97604d1974097) | 43979394 |
+| `setup/guardian/fund` | [success](https://hashscan.io/testnet/transaction/0x20bae0b8ae7c4e3d8557c227c057ae71eca8317700ce07161c8751ba118cb065) | 43979414 |
+| `setup/beta/allowlist` | [success](https://hashscan.io/testnet/transaction/0x2a501f08ad507088018794bf567bf1aa4447698022571151f3c3eeedd98b1f15) | 43979386 |
+| `setup/agent/allowlist` | [success](https://hashscan.io/testnet/transaction/0x75b5448b2f2bf6a289dab565764f324481e8595f09bf7442e1b60ba55a2c6825) | 43979406 |
+| `setup/beta/mint` | [success](https://hashscan.io/testnet/transaction/0x40e0fbfca63910001e021baeebcbee7f28a995dac24650f7f77c210afd4bb6b0) | 43979429 |
+| `setup/beta/terms` | [success](https://hashscan.io/testnet/transaction/0xae7b8c844dd01bbfa13a71c5e7295247ffcb52ff9386ed654701ae605a1a3587) | 43979437 |
+| `setup/agent/cash` | [success](https://hashscan.io/testnet/transaction/0x2156bc64dd539cb4969e5da79da3381d51194db5b7073facdc1d263dfc4dda8e) | 43979441 |
+| `setup/agent/bills` | [success](https://hashscan.io/testnet/transaction/0x0e13d67acd0b41492b775f5441eb3d451e69aafea958159ac2f718f098869f73) | 43979445 |
+| `setup/agent/guardian` | [success](https://hashscan.io/testnet/transaction/0xb8c8f375f9d963abfc40c50314c42c1e826f255d79f3279b809c6c6fc102470e) | 43979451 |
+| `setup/agent/mandate` | [success](https://hashscan.io/testnet/transaction/0x5f7ad45560781076e92e4a10cca13a8594f47b16adeaa59f01c837cdc58e1ec4) | 43979458 |
+| `setup/agent/allow/beta` | [success](https://hashscan.io/testnet/transaction/0x9362c58c27deb6231b4aaa68a1f5e9aec7fd58f57dbab708377d7466ed8518ae) | 43979466 |
+| `setup/beta/associate` | [success](https://hashscan.io/testnet/transaction/0x7ac76e6e6456acadcb4647b860a45a9718fd5ff6ddad81441c8b486fdae87970) | 43979381 |
+| `setup/agent/associate` | [success](https://hashscan.io/testnet/transaction/0xeaba3a19f505efe06c3b2a84aafe068bb3930fa30db0e975e9c2edb72c826e0f) | 43979401 |
+| `setup/guardian/associate` | [success](https://hashscan.io/testnet/transaction/0xe7188e4c598858bb0c10d705b01297e2671a5392b4357346ef78c79df266136a) | 43979421 |
+
+The private journals retain constructor inputs, calibrated wire evidence and
+recovery checkpoints. No private file was manually opened and no key was
+printed. The CLI's public result and independent receipt checks establish the
+setup; they do not yet prove public ENS discovery, a multi-lender loan or HCS
+publication. Those are the next live stages. A new scenario must reset only the
+dedicated feed clock rather than reuse its original constructor maturity.
+No starter setup was repeated. No web deployment, public push or submission
+occurred during this stage.
