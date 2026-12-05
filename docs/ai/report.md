@@ -62,6 +62,41 @@ check: the project address held 0.05 Sepolia ETH; the Hedera testnet mirror
 returned 404. No real-network signing was authorized or performed. Model-key
 readiness was not inspected. Tasks 7–11 retain their owner gates.
 
+## 2026-12-05 — Task 3: verified offers and stable notice times
+
+Built ENS-to-policy mapping with exact bigint cents conversion, per-lender chain
+failure isolation, notices and discovery rejections. The production chain reader
+pins lenderTerms and cash balanceOf to one uncached block number. Successful
+assessments are cached by SHA-256 of the original notice, retaining their absolute
+times; refusal/parse errors are retried. Cache writes use the reviewed private
+durable-file primitive. Handles share completed and in-flight state in the one
+Node process. A fresh child process verifies actual disk persistence.
+
+Test-first: new files initially failed to import. Cold review then identified
+overlapping cache handles losing entries/times, a missing production chain reader,
+and synchronous chain exceptions escaping isolation. All three new regressions
+failed before fixes, then passed. Final cold re-review: APPROVE; brief/findings in
+`prompts/task3-cold-review.md` and `reviews/task3-cold-review.md`.
+
+Main final gates: web types, Next lint, explicit service ESLint passed; **91/91
+web tests**, **31/31 ENS tests** with no skips. ENS fork block 12274495, 53 local
+transactions; Anvil 42980 stopped at teardown. Production build passed, both with
+a temporary import-only API fixture exercising ENS source through webpack and
+after its removal. No externalDir or dist-import fallback was needed. Next's
+generated types were regenerated after removing that fixture. The existing
+global stylesheet emits an import-order warning; the build remains green.
+
+Plan corrections: new ENS source needed Node module definitions newer than the
+web app's installed 18.19.130. Web definitions now match ENS 26.6.11; actual checks
+still use Node 24.22.3. Next's ProcessEnv augmentation also requires the sanitized
+private-file child environment to carry NODE_ENV. The two viem versions use
+different widened address types, so fixtures retain literal addresses. The root
+engine restriction was relaxed as planned; ENS still requires Node 24 for setup.
+
+Unverified: real ENS/Hedera/model integration remains gated. Cache publication
+requires one process/writer; hosting and CLI integration must preserve that
+boundary. All model responses and chain calls in these new tests are synthetic.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,

@@ -8,7 +8,7 @@ export type AssessmentClient = {
   beta: { messages: { create(params: MessageCreateParamsNonStreaming): Promise<unknown> } };
 };
 
-const assessmentSchema = z.strictObject({
+export const assessmentSchema = z.strictObject({
   confidenceBps: z.number().int().min(0).max(10_000),
   avoid: z.boolean(),
   reason: z.string().min(1).max(1_000),

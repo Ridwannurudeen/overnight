@@ -42,7 +42,7 @@ function windowsFile(file: string, temp?: string, contents?: string): string {
   const ps = join(root, "System32/WindowsPowerShell/v1.0");
   const result = spawnSync(join(ps, "powershell.exe"), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsIO], {
     env: {
-      SystemRoot: root, WINDIR: root, TEMP: process.env.TEMP, TMP: process.env.TMP, PSModulePath: join(ps, "Modules"),
+      SystemRoot: root, WINDIR: root, NODE_ENV: process.env.NODE_ENV, TEMP: process.env.TEMP, TMP: process.env.TMP, PSModulePath: join(ps, "Modules"),
       OVERNIGHT_PRIVATE_PATH: resolve(file), OVERNIGHT_PRIVATE_TEMP: temp && resolve(temp), OVERNIGHT_PRIVATE_MODE: temp ? "write" : "read",
     },
     input: contents, encoding: "utf8", windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
