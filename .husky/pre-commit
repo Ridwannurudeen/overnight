@@ -1,1 +1,1 @@
-yarn lint-staged --verbose
+PATH="$(git rev-parse --show-toplevel)/tools/bin:$PATH" yarn lint-staged --verbose
