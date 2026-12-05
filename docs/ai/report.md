@@ -1,0 +1,193 @@
+# Overnight build report
+
+## 2026-12-05 — A1: policy and baseline bot
+
+Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,
+deployment, account creation, signing, or broadcast was performed by this task.
+
+### Built
+
+- `packages/nextjs/services/overnight/types.ts`: typed treasury inputs, parsed
+  assessment, ENS/chain snapshots, open loan, lender verdicts, quotes and decisions.
+- `policy.ts`: pure `decidePolicy`, `fundingNeed`, `interest` and `loanDebt`.
+  Verification precedes ranking. Every offer has a verdict. Missing or inconsistent
+  records, mandate violations, insufficient liquidity/collateral, unreliable
+  assessments and unaffordable repayment are rejected with explicit reason codes.
+- `bot.ts`: pure `decideBot`. It uses the same verification, sizing, caps,
+  approval and loan-management rules, hiding only announcement assessments. It
+  still responds to verified on-chain margin calls and repays when funded.
+- `policy.test.ts`: 58 offline tests. The trap has a cheap verified lender whose
+  announced threshold is unsafe with available collateral, a safe lender, and a
+  third lender with inconsistent records. The bot selects the cheap lender;
+  the policy rejects it. Exact debt/value arithmetic demonstrates the bot loan
+  crosses that future liquidation threshold. This is a synthetic offline test,
+  not live transaction evidence.
+
+Money arithmetic uses bigint cash units, USD8 prices and whole bills. The policy
+uses the contract's 360-day interest denominator, whole configurable day clock,
+term cap and separately accrued top-up interest. It checks full-term debt rather
+than only opening principal, and stays strictly below the lowest applicable
+threshold minus the safety margin. Announcements may lower that threshold, flag
+risk or reject a raised rate; they cannot lower the quoted rate or raise limits.
+Confidence below 8,000 basis points is treated as risk.
+
+Funding covers all unpaid obligations through the next future inflow, including
+obligations due at that instant, plus the cash buffer, less existing cash.
+Term days put maturity strictly after that inflow, including at exact day
+boundaries. Stale inflows cannot hide unpaid bills. New credit leaves at least
+one spare bill and honors any larger requested reserve. Refinancing uses only
+currently free bills and checks the overlap of old and new principal against the
+mandate cap. Both existing and replacement debt must be affordable from the
+dated cash plan. A top-up is a cash repayment of principal, not added collateral.
+
+Decisions contain their input snapshot, every offer's verdict, the proposed
+action and reason, and initially empty transaction IDs. No model, RPC, filesystem,
+clock, HCS or signing call is made by these functions. Approval is a request-specific
+proposal; it never bypasses caps or the allowlist.
+
+### Verified this session
+
+| Gate | Result |
+| --- | --- |
+| `tools/bin/yarn.cmd next:check-types` | Passed |
+| `tools/bin/yarn.cmd next:lint` | Passed, no ESLint warnings/errors; Next prints its existing lint-command deprecation notice |
+| `tools/bin/yarn.cmd workspace @sh/nextjs test` | 58 passed, 0 failed, 0 skipped |
+| `forge test --root .. --offline --summary`, from an isolated child directory under `packages/foundry` | 129 passed, 0 failed, 1 skipped, including 70 OvernightRepo tests |
+| Independent contract review and final A1 review | Completed; final reviewer independently reran all 58 policy tests and approved |
+
+The skipped Foundry test is the existing Hedera-only HTS creator setup on a local
+chain. Test-first regressions exposed and then verified fixes for repayment
+affordability, stale inflow handling, active-loan consistency, post-maturity
+repayment proposals, baseline repayment, and preserving spare collateral.
+The temporary Forge child directory and its configuration were removed.
+
+Tool versions checked: Yarn 3.2.3, Node 24.22.3, Forge 1.7.1 at
+`4072e48705af9d93e3c0f6e29e93b5e9a40caed8`. **Node 22 remains unverified**:
+the repository declares `>=22.23.4 <23`, but these checks ran with Node 24.
+
+**Forge startup caveat:** initial version and standard `yarn foundry:test`
+commands ran before dotenv loading was identified. The
+[source matching the installed Forge commit](https://github.com/foundry-rs/foundry/blob/4072e48705af9d93e3c0f6e29e93b5e9a40caed8/crates/cli/src/utils/mod.rs#L155-L183)
+shows startup attempts to load `.env` from the working directory and detected
+project root. Those initial runs therefore cannot be claimed to have avoided
+implicit `.env` reads. No forbidden file was opened manually, and no secret
+value was displayed. The final offline Forge gate ran from a new child directory
+with its own `foundry.toml`, selecting the package with `--root ..`, following
+the isolation procedure in `packages/foundry/OVERNIGHT-REPO.md`.
+
+### Unverified and later integration requirements
+
+- A1 receives typed snapshots; it does not prove ENS resolution or retrieve chain
+  data. A3 must supply the actual resolution and chain observations, preserve
+  parsing failures, and normalize numeric units. ENS currently names its principal
+  limit in cents; A1 uses the configured cash token's units.
+- `packages/ens/src/records.ts` currently has **no liquidation-threshold record**.
+  A3 must resolve that gap before it can meet section 4's threshold agreement
+  requirement. A1 requires and compares that value rather than inventing it.
+  The contract publishes haircut and threshold, but not rate, maximum principal
+  or maximum term; those remain lender offer records checked by policy.
+- `packages/ens/NOTES.md` referenced by the goal was absent. The referenced
+  `packages/foundry/OVERNIGHT-REPO.md` was initially absent but appeared during
+  concurrent contract work and was read before completion. No ENS or contract
+  files were changed by this task.
+- The managed-loan input represents an open loan. The adapter must verify its
+  state and use a coherent chain snapshot. Other outstanding principal is counted
+  against the aggregate cap; this policy manages one active loan at a time.
+- Execution is not atomic with observation. A4/A5 must revalidate balances,
+  allowance, mandate, approval, price, loan state, actual debt, hold escrow,
+  destination, amount and expiry, and simulate before execution. In particular,
+  a funded post-maturity repayment proposal can lose to liquidation or fail
+  after hold expiry. New-loan fill must precede repayment during refinance;
+  another accrued day can change debt between those transactions.
+- `Quote.lowestThresholdBps` is a sizing assumption, not a configured request
+  `thresholdFloorBps`. A4/A5 must deliberately choose that contractual floor
+  and keep the live trap consistent with it; setting it to the initial threshold
+  prohibits all lender threshold reductions.
+- SDK/model structured output, actual announcement extraction, live ENS discovery,
+  Hedera execution, HCS writing and transaction IDs remain unverified and outside
+  A1. No external SDK or live-address claim was needed for the pure policy.
+
+### Owner/orchestrator actions
+
+Review and commit this A1 change after accepting the gates. A2 is the next
+separately assigned step; it has not been implemented here. All owner gates in
+section 8 remain with the owner/orchestrator. This report also records the local
+handoff because the shared memory directory is outside this session's writable
+workspace.
+
+Implementation used Codex, with independent read-only contract and final policy
+reviews. AI use is disclosed here in `docs/ai/` only.
+
+## 2026-12-05 — A1 independent-review fixes
+
+Addressed both findings in the supplied `A1-review.md`. **No findings were
+rejected.** Scope remains A1 only. This task performed no commit, push, deployment,
+account creation, signing, broadcast, or live network call.
+
+### Findings and changes
+
+- **P1 accepted — spare collateral could not be used for refinancing.**
+  `policy.ts` now checks that the replacement collateral fits the currently free
+  bills, then checks the reserve after repayment releases the old loan's bills:
+  `freeBills - replacementCollateral + oldCollateral >= max(1, reserveBills)`.
+  Fresh borrowing still preserves its reserve without counting any old collateral.
+  The contract's `repay` releases the full live hold; the policy already refuses
+  refinancing a matured loan. Added tests for both policy and bot: one free bill,
+  one reserved bill, one old pledged bill, cash equal to the buffer, and a
+  scheduled margin call now produce a safe one-bill refinance. Boundary checks
+  reject unavailable free collateral and a short post-repayment reserve, and
+  accept exact reserve restoration, including a larger requested reserve.
+  Updated the existing refinance test's obsolete pre-repayment reserve assertion
+  and changed its unavailable-collateral case from one free bill to zero.
+- **P2 accepted — the zero-rate test did not protect term-interest sizing.**
+  Retained and renamed that test to describe its strict-equality coverage. Added
+  a separate positive-rate test for both policy and bot: principal `93,999`, rate
+  `360` basis points, term `10` days, interest `93`, and full debt `94,092`.
+  One bill's safety capacity is `94,000`; the quote must require two bills and
+  reject when only one is available after reserving the spare. The production
+  interest calculation was already correct and remains unchanged.
+
+### Verified this session
+
+- Baseline: `tools/bin/yarn.cmd workspace @sh/nextjs test` passed all 58 tests.
+- Test first: after adding the three regression tests, the same command produced
+  **59 passed, 2 failed** before the P1 fix. Both refinance regressions reported
+  `AssertionError [ERR_ASSERTION]`, actual `'refuse'`, expected `'refinance'`.
+- P2 mutation check: temporarily removed term interest from `forSafety`, then ran
+  `tools/bin/yarn.cmd workspace @sh/nextjs exec node --import tsx --test --test-name-pattern 'collateral covers nonzero end-of-term interest' services/overnight/policy.test.ts`.
+  The new test failed with `AssertionError [ERR_ASSERTION]: 1n !== 2n`.
+  Restored the full-term debt formula immediately, then applied the P1 fix.
+
+| Final gate | Result |
+| --- | --- |
+| `tools/bin/yarn.cmd workspace @sh/nextjs test` | 61 passed, 0 failed, 0 skipped |
+| `tools/bin/yarn.cmd next:check-types` | Passed |
+| `tools/bin/yarn.cmd workspace @sh/nextjs exec eslint app pages components lib src services/overnight --no-error-on-unmatched-pattern --max-warnings 0` | Passed, no warnings or errors |
+| `tools/bin/yarn.cmd workspace @sh/nextjs exec prettier --check services/overnight/policy.ts services/overnight/policy.test.ts` | Passed |
+| `forge test --root .. --offline --summary`, from a new isolated child directory under `packages/foundry` | 142 passed, 0 failed, 1 skipped, including 83 OvernightRepo tests |
+| Independent read-only review of the final policy and test changes | Approved; no remaining scoped finding; reviewer did not rerun tests |
+| `git diff --check` | Passed for tracked changes; A1 files remain untracked |
+
+The lint command is the dotenv-free equivalent of `next:lint`, plus explicit
+coverage of `services/overnight`. Verified in the installed Next 15.5.12 source:
+`dist/cli/next-lint.js` loads Next configuration and defaults to `app`, `pages`,
+`components`, `lib`, and `src`; `dist/server/config.js` calls `loadEnvConfig`.
+The direct ESLint 9.39.3 CLI uses the existing `eslint.config.mjs` without that
+configuration-loading step. Standard `next:lint` was not run in this fix session.
+
+Forge 1.7.1 and its commit were checked only from the new isolated directory,
+using the procedure in `packages/foundry/OVERNIGHT-REPO.md`. That directory and
+its configuration were removed afterward. The one skipped test is
+`HtsTokenCreatorTest.setUp`, which explicitly skips outside Hedera chain IDs.
+All contract tests used local execution. Existing contract and ENS work was not
+edited by this task. No forbidden file was opened or printed by this task.
+
+### Unverified and handoff
+
+Node 22 remains unverified: these gates used Node 24.22.3, Yarn 3.2.3 and tsx
+4.23.15. All earlier A1 live-integration limitations remain. In particular, A4/A5
+must revalidate the live hold and debt, fill the replacement before repayment,
+and confirm that the old hold was released before treating its bills as free.
+No A2 or later work was performed. The orchestrator can review and commit these
+fixes; all owner gates remain with the owner/orchestrator. This entry preserves
+the session handoff because shared memory is outside the writable workspace.
