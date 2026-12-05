@@ -947,3 +947,28 @@ names or HCS audit topic. No escrow fallback was needed. No web deployment,
 push or submission occurred. Preserve this deployment and its journals; do not
 repeat full setup for more bills. Continue the authorized plan after finishing
 and verifying the open registration changes.
+
+## Updated owner authorization and delivery milestones, 5 December
+
+The latest direct chat instruction supersedes the earlier publication and
+hosting limits. Public GitHub repository creation and initial push are authorized
+after a whole-history secret scan passes. Username-path history cleanup is
+authorized only after a git bundle backup, preserving every commit. Deployment
+is authorized only for Overnight at overnight.gudman.xyz on the owner's server,
+without changing other services. No publication or deployment has occurred yet.
+
+BUILD-PLAN now preserves Task 10, 12, 11, extras, 13, 13b, 14 order. The deployed
+demo and recording script are due Sunday 12:00 WAT; report access failures by
+15:00; building ends 16:00; show final submission text and links by 16:45;
+target submission at 17:15 after the owner's final yes, before 18:00. There is
+no 03:00 feature stop or 11:00 freeze. Tests and verification remain mandatory.
+Only extras may be cut in the existing order to preserve these milestones.
+
+Prepare every ETHGlobal field, image and link after rereading the current event
+and two selected prize requirements. The owner handles real-voice recording,
+passwords/sign-ins, unavailable DNS changes, human checks, terms, payments or
+stakes and website wallet connections. Clicking Submit requires the final yes.
+The prior testnet signing scope remains active; mainnet remains prohibited.
+
+Verified this documentation change by rereading its diff and git diff --check.
+It changes no application source, and does not claim current task completion.
