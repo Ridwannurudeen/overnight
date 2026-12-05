@@ -1,5 +1,6 @@
 // Server-only: what the desk does. Every action acts with a key (the operator's, or the demo borrower's), so each one
 // works only on addresses this desk created: the desk record is the allowlist. Amounts carry upper bounds.
+import { GateError, currentGate, gateHasSigned, gateValue } from "../overnight/gate";
 import { billAbi, cashAbi, feedAbi, repoAbi } from "./abi";
 import { getOperator, getPublicClient } from "./clients";
 import {
@@ -198,14 +199,17 @@ async function pledge(request: { amount: string }, wrongEscrow: boolean): Promis
     ? `Pledge ${amount} bills naming the LENDER as escrow (wrong)`
     : `Pledge ${amount} bills as collateral (hold: escrow = repo, destination = lender)`;
 
-  if ((await loanPosition(desk))?.state === 1) {
+  const recovering = gateHasSigned("createHoldByPartition");
+  if (!recovering && (await loanPosition(desk))?.state === 1) {
     logActivity({ action, result: "LoanAlreadyOpen" });
     return refusal("LoanAlreadyOpen", "A loan is already open against the current pledge. Repay it first.");
   }
 
   // The hold's expiry is in REAL seconds: the term plus grace, converted at the demo clock, plus a margin.
   const expiry = BigInt(
-    nowSeconds() + TERM_DAYS * Number(SECONDS_PER_DAY) + GRACE_SECONDS + HOLD_EXPIRY_MARGIN_SECONDS,
+    gateValue("hold-expiry", () =>
+      String(nowSeconds() + TERM_DAYS * Number(SECONDS_PER_DAY) + GRACE_SECONDS + HOLD_EXPIRY_MARGIN_SECONDS),
+    ),
   );
   const hold = {
     amount,
@@ -217,23 +221,36 @@ async function pledge(request: { amount: string }, wrongEscrow: boolean): Promis
 
   // The simulation is how the hold id is learned; the hold is the borrower's own, so nobody else is minting ids.
   let holdId: bigint;
-  try {
-    const simulated = await withReadRetry(() =>
-      getPublicClient().simulateContract({
-        account: borrower,
-        address: desk.bill.address,
-        abi: billAbi,
-        functionName: "createHoldByPartition",
-        args: [PARTITION, hold],
-        gas: GAS_CREATE_HOLD,
+  if (recovering) {
+    holdId = BigInt(
+      gateValue("hold-id", () => {
+        throw new GateError("The signed hold has no predicted ID.");
       }),
     );
-    holdId = simulated.result[1];
-  } catch (error) {
-    const decoded = decodeFailure(error);
-    logActivity({ action, result: decoded.name });
-    return refusal(decoded.name, decoded.message);
-  }
+  } else
+    try {
+      const simulated = await withReadRetry(() =>
+        getPublicClient().simulateContract({
+          account: borrower,
+          address: desk.bill.address,
+          abi: billAbi,
+          functionName: "createHoldByPartition",
+          args: [PARTITION, hold],
+          gas: GAS_CREATE_HOLD,
+        }),
+      );
+      if (!simulated.result[0]) {
+        logActivity({ action, result: "HoldPredictionRefused" });
+        return refusal("HoldPredictionRefused", "The bill refused the proposed hold.");
+      }
+      holdId = BigInt(gateValue("hold-id", () => String(simulated.result[1])));
+      if (holdId !== simulated.result[1]) throw new GateError("The predicted hold ID changed before signing.");
+    } catch (error) {
+      if (error instanceof GateError) throw error;
+      const decoded = decodeFailure(error);
+      logActivity({ action, result: decoded.name });
+      return refusal(decoded.name, decoded.message);
+    }
 
   const done = await execute({
     account: borrower,
@@ -246,6 +263,26 @@ async function pledge(request: { amount: string }, wrongEscrow: boolean): Promis
   });
   invalidateSnapshot();
   if (!done.ok) return outcome(done, "");
+  if (currentGate()) {
+    if (done.blockNumber === undefined) throw new GateError("The confirmed gate hold has no receipt block.");
+    const [held, until, escrow, destination, data] = await withReadRetry(() =>
+      getPublicClient().readContract({
+        address: desk.bill.address,
+        abi: billAbi,
+        functionName: "getHoldForByPartition",
+        args: [{ partition: PARTITION, tokenHolder: borrower.address, holdId }],
+        blockNumber: done.blockNumber,
+      }),
+    );
+    if (
+      held !== amount ||
+      until !== expiry ||
+      escrow.toLowerCase() !== hold.escrow.toLowerCase() ||
+      destination.toLowerCase() !== hold.to.toLowerCase() ||
+      data !== hold.data
+    )
+      throw new GateError("The confirmed hold does not match the gate pledge.");
+  }
   desk.holdId = holdId;
   desk.activeBorrower = desk.borrower.address;
   return outcome(
@@ -263,40 +300,57 @@ async function openLoan(request: { amount: string }): Promise<ActionResult> {
   const units = dollars * CASH_UNITS_PER_USD;
   const action = `Open a loan of $${dollars.toLocaleString("en-US")} against the pledge`;
 
-  const hold = await readHold(desk, desk.activeBorrower);
-  if (!hold || desk.holdId === null) {
+  const recovering = gateHasSigned("openLoan");
+  const hold = recovering ? null : await readHold(desk, desk.activeBorrower);
+  if (!recovering && (!hold || desk.holdId === null)) {
     logActivity({ action, result: "NoPledge" });
     return refusal("NoPledge", "There is no pledge to borrow against. Pledge bills first.");
   }
 
   // The repo contract's own checks, run before any gas is spent on an approval.
-  const args = [desk.activeBorrower, desk.holdId, hold.amount, units, BigInt(TERM_DAYS)] as const;
-  const check = await simulate({
-    account: operator.account.address,
-    address: desk.repo.address,
-    abi: repoAbi,
-    functionName: "validateOpen",
-    args,
-  });
-  if (!check.ok) {
-    logActivity({ action, result: check.name });
-    return refusal(check.name, check.message);
-  }
-  if ((await loanPosition(desk))?.state === 1) {
-    logActivity({ action, result: "LoanAlreadyOpen" });
-    return refusal("LoanAlreadyOpen", "A loan is already open. Repay it first.");
-  }
+  const holdId = BigInt(
+    gateValue("open-hold", () => {
+      if (recovering || desk.holdId === null) throw new GateError("The signed opening has no saved hold ID.");
+      return String(desk.holdId);
+    }),
+  );
+  const collateral = BigInt(
+    gateValue("open-collateral", () => {
+      if (!hold) throw new GateError("The signed opening has no saved collateral amount.");
+      return String(hold.amount);
+    }),
+  );
+  if (hold && (holdId !== desk.holdId || collateral !== hold.amount))
+    throw new GateError("The pledge changed before the gate loan was signed.");
+  const args = [desk.activeBorrower, holdId, collateral, units, BigInt(TERM_DAYS)] as const;
+  if (!recovering) {
+    const check = await simulate({
+      account: operator.account.address,
+      address: desk.repo.address,
+      abi: repoAbi,
+      functionName: "validateOpen",
+      args,
+    });
+    if (!check.ok) {
+      logActivity({ action, result: check.name });
+      return refusal(check.name, check.message);
+    }
+    if ((await loanPosition(desk))?.state === 1) {
+      logActivity({ action, result: "LoanAlreadyOpen" });
+      return refusal("LoanAlreadyOpen", "A loan is already open. Repay it first.");
+    }
 
-  const approved = await execute({
-    account: operator.account,
-    action: `Approve the repo contract to pull $${dollars.toLocaleString("en-US")} of the lender's stablecoin`,
-    to: desk.token.address,
-    abi: cashAbi,
-    functionName: "approve",
-    args: [desk.repo.address, units],
-    gas: GAS_HTS_APPROVE,
-  });
-  if (!approved.ok) return outcome(approved, "");
+    const approved = await execute({
+      account: operator.account,
+      action: `Approve the repo contract to pull $${dollars.toLocaleString("en-US")} of the lender's stablecoin`,
+      to: desk.token.address,
+      abi: cashAbi,
+      functionName: "approve",
+      args: [desk.repo.address, units],
+      gas: GAS_HTS_APPROVE,
+    });
+    if (!approved.ok) return outcome(approved, "");
+  }
 
   const done = await execute({
     account: operator.account,
@@ -304,15 +358,26 @@ async function openLoan(request: { amount: string }): Promise<ActionResult> {
     to: desk.repo.address,
     abi: repoAbi,
     functionName: "openLoan",
-    args: [desk.activeBorrower, desk.holdId, hold.amount, units, BigInt(REPO_RATE_BPS), BigInt(TERM_DAYS)],
+    args: [desk.activeBorrower, holdId, collateral, units, BigInt(REPO_RATE_BPS), BigInt(TERM_DAYS)],
   });
   invalidateSnapshot();
   if (!done.ok) return outcome(done, "");
-  const opened = parseEventLogs({ abi: repoAbi, eventName: "LoanOpened", logs: done.logs as never }).find(
-    log => log.address.toLowerCase() === desk.repo.address.toLowerCase(),
+  const matches = parseEventLogs({ abi: repoAbi, eventName: "LoanOpened", logs: done.logs as never }).filter(
+    log =>
+      log.address.toLowerCase() === desk.repo.address.toLowerCase() &&
+      (!currentGate() ||
+        (log.args.borrower?.toLowerCase() === desk.activeBorrower.toLowerCase() &&
+          log.args.holdId === holdId &&
+          log.args.collateral === collateral &&
+          log.args.principal === units)),
   );
-  if (opened) desk.loanId = opened.args.loanId as bigint;
-  else desk.loanId = (await read<bigint>(desk.repo.address, repoAbi, "nextLoanId")) - 1n;
+  if (currentGate() && matches.length !== 1)
+    throw new GateError("The signed gate loan requires one matching LoanOpened event.");
+  const opened = matches[0];
+  if (opened) {
+    desk.holdId = holdId;
+    desk.loanId = opened.args.loanId as bigint;
+  } else desk.loanId = (await read<bigint>(desk.repo.address, repoAbi, "nextLoanId")) - 1n;
   return outcome(done, `Lent ${formatCash(units)} in one transaction, against a hold the contract read for itself.`);
 }
 
@@ -320,33 +385,39 @@ async function repay(): Promise<ActionResult> {
   const { desk } = context();
   const borrower = demoBorrower(desk);
   const action = "Repay principal plus interest and release the collateral";
-  const position = await loanPosition(desk);
-  if (!position || position.state !== 1) {
-    logActivity({ action, result: "WrongState" });
-    return refusal("WrongState", "There is no open loan to repay.");
-  }
-  const cash = await read<bigint>(desk.token.address, cashAbi, "balanceOf", [borrower.address]).catch(() => null);
-  if (cash !== null && cash < position.debt) {
-    logActivity({ action, result: "InsufficientCash" });
-    return refusal(
-      "InsufficientCash",
-      `The borrower holds ${plainCash(cash)} and owes ${plainCash(position.debt)}. The repayment is refused and the hold stays.`,
+  if (!gateHasSigned("repay")) {
+    const position = await loanPosition(desk);
+    if (!position || position.state !== 1) {
+      logActivity({ action, result: "WrongState" });
+      return refusal("WrongState", "There is no open loan to repay.");
+    }
+    const cash = await read<bigint>(desk.token.address, cashAbi, "balanceOf", [borrower.address]).catch(() => null);
+    if (cash !== null && cash < position.debt) {
+      logActivity({ action, result: "InsufficientCash" });
+      return refusal(
+        "InsufficientCash",
+        `The borrower holds ${plainCash(cash)} and owes ${plainCash(position.debt)}. The repayment is refused and the hold stays.`,
+      );
+    }
+    // Interest keeps accruing between this read and the transaction, so the allowance covers the whole term.
+    const remaining = position.termRemainingDays;
+    const ceiling = BigInt(
+      gateValue("repayment-ceiling", () =>
+        String(position.debt + (position.principal * BigInt(REPO_RATE_BPS) * remaining) / 3_600_000n + 1n),
+      ),
     );
-  }
-  // Interest keeps accruing between this read and the transaction, so the allowance covers the whole term.
-  const remaining = position.termRemainingDays;
-  const ceiling = position.debt + (position.principal * BigInt(REPO_RATE_BPS) * remaining) / 3_600_000n + 1n;
 
-  const approved = await execute({
-    account: borrower,
-    action: "Approve the repo contract to pull the repayment",
-    to: desk.token.address,
-    abi: cashAbi,
-    functionName: "approve",
-    args: [desk.repo.address, ceiling],
-    gas: GAS_HTS_APPROVE,
-  });
-  if (!approved.ok) return outcome(approved, "");
+    const approved = await execute({
+      account: borrower,
+      action: "Approve the repo contract to pull the repayment",
+      to: desk.token.address,
+      abi: cashAbi,
+      functionName: "approve",
+      args: [desk.repo.address, ceiling],
+      gas: GAS_HTS_APPROVE,
+    });
+    if (!approved.ok) return outcome(approved, "");
+  }
 
   const done = await execute({
     account: borrower,
@@ -414,6 +485,18 @@ async function liquidate(): Promise<ActionResult> {
   if (desk.loanId === null) {
     logActivity({ action, result: "UnknownLoan" });
     return refusal("UnknownLoan", "There is no loan.");
+  }
+  if (currentGate()?.phase === "healthy-liquidation") {
+    const result = await simulate({
+      account: operator.account.address,
+      address: desk.repo.address,
+      abi: repoAbi,
+      functionName: "liquidate",
+      args: [desk.loanId],
+    });
+    return result.ok
+      ? refusal("LiquidationAlreadyEligible", "The healthy-loan check would now liquidate this loan.")
+      : refusal(result.name, result.message);
   }
   const done = await execute({
     account: operator.account,
@@ -693,7 +776,7 @@ export async function runAction(request: ActionRequest): Promise<ActionResult> {
     case "restart-bill":
       return setFeed(
         "setMaturityTimestamp",
-        BigInt(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY)),
+        BigInt(gateValue("restart-maturity", () => String(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY)))),
         `Restart the bill's ${DEMO_BILL_DAYS}-day clock`,
         `The bill has ${DEMO_BILL_DAYS} demo days left again.`,
       );

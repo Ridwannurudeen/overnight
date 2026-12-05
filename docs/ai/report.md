@@ -563,3 +563,60 @@ requires explicit Hedera/Sepolia testnet signing go, at least 100 test HBAR setu
 model credit/key for Task 8. Offline build continues. The automatic approval
 review blocked targeted deletion of one empty OS-temp test directory with only
 "blocked by policy"; no bypass attempted. See review record for its basename.
+
+## 2026-12-05 — Task 7: checkpointed setup and gate recovery (offline)
+
+Built the protected gate journal and guarded CLI around the existing setup,
+action and relay paths. Immutable borrower/setup/hold inputs survive restart;
+every signed hash is checkpointed before submission and its exact canonical
+receipt is recovered before stale simulations. Both borrowing cycles preserve
+separate receipts, receipt-block hold/loan proofs and desk publication. The
+healthy-loan assertion is read-only. Initial gated borrower funding is five HBAR;
+subsequent gas transfers cover only measured, journalled deficits. The persisted
+two-hour funded deadline prevents new attempts, including a prepared send.
+
+The gate and web signers share an OS lease. A default handoff rejects unresolved
+hashes, invalid journals and incomplete or unsupported ATS balance measurements
+before other state or callbacks. Only the gate recovery entry point can reconcile
+them. Raw balance that still includes held bills is retained as evidence and
+stops the gate until the dependent free-bill calculation supports it. A false
+ATS prediction stops before saving an ID or reaching execution. The legacy setup
+API returns authenticated409 and directs setup to the durable CLI. CLI recovery
+never blindly resends an unknown hash. Native value, observed signer balance
+change and timestamp-bound Mirror parent fee are separate; refunds are unverified.
+
+Final independent verdict APPROVE, including the last test-only corrections.
+See prompts/task7-cold-review.md and reviews/task7-cold-review.md. Builder focused
+37/37 passed. Main final checks: web types, Next lint and explicit service lint
+passed; **237/237 serial web tests**, no skips; ENS types and **35/35 tests**,
+no skips, on local fork **12275798**, **56 local transactions**, **12,455,408 gas**.
+Anvil PID54344 was confirmed stopped after teardown. Isolated Forge build/tests:
+**142 passed**, zero failures, one existing Hedera-only skip; temporary child
+configuration and empty directory removed. Diff checks passed. Node24.22.3,
+Forge1.7.1. No Solidity or production ENS source changed in this task.
+
+The first final ENS run passed21/22 fork scenarios but the two-second expiry
+fixture mined a reverting registration. Its exact revert reason was not retained.
+The pinned registry rejects past expiry; the fixture now verifies registration
+at t+1 against expiry t+2, then discovery at t+3. A separate rerun timed out at
+300s during A-to-B isolation, before reaching expiry. That case had passed in
+2.896s previously; the precise stalled await/cause was not captured. Failure-only,
+bounded local-fork stage/nonce/receipt and allowlisted Anvil diagnostics were
+added without changing assertions or timeout. The final complete run passed all
+22 scenarios; A-to-B took2.602s and expiry5.370s. These failures are not hidden as
+skips or assigned an unsupported external cause.
+
+Plan corrections: final-only desk saving, process-only locking and live reads of
+historical effects cannot provide durable recovery. A success flag, historical
+receipt binding, an explicit accounting admission check and pending-journal
+handoff are necessary. The excluded run-plan.sh still has its old below-100-HBAR
+admission rule; this app workflow does not invoke that runner.
+
+Unverified: funded ATS/HTS behavior, actual spend/refunds, live confirmations,
+Mirror latency and any plain-token fallback. No funded attempt occurred, no
+fallback triggered, and no real-network signing go was given. The configured
+Hedera operator can be the owner's Portal account; it is derived and matched to
+its configured numeric ID rather than forced to the project address. The project
+key remains the separate Sepolia signer. No private configuration was inspected.
+The newly supplied agreed change brief is read; its values and later changes are
+not applied in this gate commit. The plan import/revision is next.

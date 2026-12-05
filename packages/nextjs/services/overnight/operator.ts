@@ -1,6 +1,7 @@
 import { isRunning } from "../repo/desk";
 import { assessAnnouncement } from "./assess";
 import { AUDIT_FILE, createHcsAudit } from "./audit";
+import { GATE_FILE, GateError, acquireGateLease } from "./gate";
 import { ApiError } from "./guard";
 import { exclusive } from "./journal";
 import { type Context, loadContext, requireTestnetGo } from "./ledger";
@@ -19,21 +20,26 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
   return exclusive("overnight/web-signing", async () => {
     if (process.env.OVERNIGHT_TESTNET_GO !== "yes") throw new ApiError(503, "Testnet signing is disabled.");
     await requireTestnetGo();
-    if (isRunning()) throw new ApiError(409, "Desk setup is already running.");
-    const run = createScenarioState(RUN_FILE).read();
-    const kind = run.activeStep && run.steps[run.activeStep]?.command.kind;
-    if (kind === "inflow" || kind === "mandate")
-      throw new ApiError(
-        409,
-        "A CLI scenario step is awaiting its operator. Resume it in the CLI before using these controls.",
-      );
-    let current: Context | undefined;
-    const context = () => (current ??= loadContext(undefined, undefined, "handoff"));
-    if (existsSync(AUDIT_FILE)) await createHcsAudit(context()).flush();
+    const release = await acquireGateLease(GATE_FILE).catch(error => {
+      if (error instanceof GateError) throw new ApiError(409, error.message);
+      throw error;
+    });
     try {
+      if (isRunning()) throw new ApiError(409, "Desk setup is already running.");
+      const run = createScenarioState(RUN_FILE).read();
+      const kind = run.activeStep && run.steps[run.activeStep]?.command.kind;
+      if (kind === "inflow" || kind === "mandate")
+        throw new ApiError(
+          409,
+          "A CLI scenario step is awaiting its operator. Resume it in the CLI before using these controls.",
+        );
+      let current: Context | undefined;
+      const context = () => (current ??= loadContext(undefined, undefined, "handoff"));
+      if (existsSync(AUDIT_FILE)) await createHcsAudit(context()).flush();
       return await work(context);
     } finally {
       dashboard.invalidate();
+      await release();
     }
   });
 }

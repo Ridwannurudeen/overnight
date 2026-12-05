@@ -1,4 +1,6 @@
 // Server-only: sets up a fresh desk, step by step, recording progress as it goes.
+import { GateError, currentGate, gateAsyncValue, gateTransaction, gateValue } from "../overnight/gate";
+import { DEMO } from "../overnight/params";
 import { atsFactoryAbi, billAbi, cashAbi, feedAbi, resolverAbi, stablecoinAbi, studioFactoryAbi } from "./abi";
 import { billPriceFeedArtifact, billRepoArtifact } from "./artifacts";
 import { getOperator, getPublicClient } from "./clients";
@@ -67,7 +69,7 @@ const refuse = (what: string, result: Extract<Executed, { ok: false }>): never =
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export function bondData(resolver: Address, version: bigint, operator: Address) {
-  const startingDate = BigInt(nowSeconds() + 300);
+  const startingDate = BigInt(gateValue("bond-start", () => String(nowSeconds() + 300)));
   return {
     security: {
       resolver,
@@ -76,7 +78,7 @@ export function bondData(resolver: Address, version: bigint, operator: Address) 
       erc20MetadataInfo: {
         name: BILL_NAME,
         symbol: BILL_SYMBOL,
-        isin: makeIsin(String(Math.floor(Math.random() * 1e9)).padStart(9, "0")),
+        isin: gateValue("bond-isin", () => makeIsin(String(Math.floor(Math.random() * 1e9)).padStart(9, "0"))),
         decimals: 0,
       },
       // The operator administers the bill, issues it and keeps its control list. The repo contract is given
@@ -146,15 +148,17 @@ async function deployBill(context: {
   const args = [bondData(context.resolver, context.version, context.operator.address), regulation] as const;
 
   // Run first: it is how a refusal is decoded before a transaction is sent.
-  const dryRun = await simulate({
-    account: context.operator.address,
-    address: context.factory,
-    abi: atsFactoryAbi,
-    functionName: "deployBond",
-    args,
-    gas: GAS_DEPLOY_ATS,
-  });
-  if (!dryRun.ok) {
+  const dryRun = currentGate()
+    ? null
+    : await simulate({
+        account: context.operator.address,
+        address: context.factory,
+        abi: atsFactoryAbi,
+        functionName: "deployBond",
+        args,
+        gas: GAS_DEPLOY_ATS,
+      });
+  if (dryRun && !dryRun.ok) {
     logActivity({ action, result: dryRun.name });
     throw new SetupFailure(`The ATS factory refused the bill: ${dryRun.message}`);
   }
@@ -228,16 +232,18 @@ async function deployStablecoin(context: {
   const args = [requestedToken] as const;
 
   const gas = 13_000_000n;
-  const dryRun = await simulate({
-    account: context.operator.address,
-    address: context.factory,
-    abi: studioFactoryAbi,
-    functionName: "deployStableCoin",
-    args,
-    gas,
-    value: STABLECOIN_CREATE_VALUE_WEI,
-  });
-  if (!dryRun.ok) {
+  const dryRun = currentGate()
+    ? null
+    : await simulate({
+        account: context.operator.address,
+        address: context.factory,
+        abi: studioFactoryAbi,
+        functionName: "deployStableCoin",
+        args,
+        gas,
+        value: STABLECOIN_CREATE_VALUE_WEI,
+      });
+  if (dryRun && !dryRun.ok) {
     logActivity({ action, result: dryRun.name });
     throw new SetupFailure(`The Stablecoin Studio factory refused the stablecoin: ${dryRun.message}`);
   }
@@ -283,15 +289,19 @@ export async function runSetup(): Promise<void> {
   beginSetup();
 
   try {
-    const balance = Number(formatEther(await getPublicClient().getBalance({ address: operator.account.address })));
-    if (balance < SETUP_MIN_BALANCE_HBAR) {
+    const balance = currentGate()
+      ? null
+      : Number(formatEther(await getPublicClient().getBalance({ address: operator.account.address })));
+    if (balance !== null && balance < SETUP_MIN_BALANCE_HBAR) {
       throw new SetupFailure(
         `The operator holds ${balance.toFixed(2)} HBAR; setup needs about ${SETUP_MIN_BALANCE_HBAR}. Top it up from the Hedera Portal faucet and run it again.`,
       );
     }
 
-    const borrowerKey = generatePrivateKey();
+    const borrowerKey = gateValue("borrower-key", generatePrivateKey) as Hex;
     const borrower = privateKeyToAccount(borrowerKey);
+    if (gateValue("borrower-address", () => borrower.address) !== borrower.address)
+      throw new GateError("The gate borrower identity changed.");
 
     const versions = await step(
       "version",
@@ -303,11 +313,14 @@ export async function runSetup(): Promise<void> {
           contractEvmAddress(STABLECOIN_RESOLVER_CONTRACT_ID),
         ]);
         // Version 0 reverts with VersionZero, so each configuration's latest version is resolved first.
-        const [bond, stablecoin, reserve] = await Promise.all([
+        const latest = await Promise.all([
           read<bigint>(atsResolver, resolverAbi, "getLatestVersionByConfiguration", [BOND_CONFIG_ID]),
           read<bigint>(studioResolver, resolverAbi, "getLatestVersionByConfiguration", [STABLECOIN_CONFIG_ID]),
           read<bigint>(studioResolver, resolverAbi, "getLatestVersionByConfiguration", [RESERVE_CONFIG_ID]),
         ]);
+        const [bond, stablecoin, reserve] = latest.map((v, i) =>
+          BigInt(gateValue("factory-version-" + i, () => String(v))),
+        );
         if (bond === 0n) throw new SetupFailure("VersionZero: the bond configuration has no published version.");
         if (stablecoin === 0n) {
           throw new SetupFailure("VersionZero: the stablecoin configuration has no published version.");
@@ -359,11 +372,12 @@ export async function runSetup(): Promise<void> {
         const deployed = await deployContract({
           account: operator.account,
           action: "Deploy the bill price feed",
+          gateId: "deploy-feed",
           abi: artifact.abi,
           bytecode: artifact.bytecode,
           args: [
             BigInt(BILL_FACE_USD) * USD8,
-            BigInt(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY)),
+            BigInt(gateValue("feed-maturity", () => String(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY)))),
             SECONDS_PER_DAY,
             BigInt(DISCOUNT_RATE_BPS),
             operator.account.address,
@@ -382,6 +396,7 @@ export async function runSetup(): Promise<void> {
         const deployed = await deployContract({
           account: operator.account,
           action: "Deploy the repo contract",
+          gateId: "deploy-repo",
           abi: artifact.abi,
           bytecode: artifact.bytecode,
           args: [
@@ -408,21 +423,44 @@ export async function runSetup(): Promise<void> {
       "permissions",
       async () => {
         // The demo borrower pays gas for its own transactions.
-        const funding = await withTxLock(async () => {
-          const outcome = await sendTransaction({
-            account: operator.account,
-            to: borrower.address,
-            data: "0x",
-            value: BORROWER_GAS_FUNDING_WEI,
+        const gate = currentGate()?.gate;
+        const value = gate
+          ? BigInt(
+              await gateAsyncValue("borrower-funding", async () => {
+                const balance = await gate.network.balance(borrower.address, (await gate.network.head()).number);
+                return String(balance < DEMO.accountFundingWei ? DEMO.accountFundingWei - balance : 0n);
+              }),
+            )
+          : BORROWER_GAS_FUNDING_WEI;
+        if (value > 0n) {
+          const funding = await withTxLock(async () => {
+            const outcome = await gateTransaction(
+              "fund",
+              () => ({
+                from: operator.account.address,
+                to: borrower.address,
+                value,
+                data: "0x",
+              }),
+              checkpoint =>
+                sendTransaction({
+                  account: operator.account,
+                  to: borrower.address,
+                  data: "0x",
+                  value,
+                  checkpoint,
+                }),
+              receipt => receipt,
+            );
+            logActivity({
+              action: "Fund the demo borrower with HBAR for gas",
+              result: outcome.status === "success" ? "SUCCESS" : "Reverted",
+              txHash: outcome.hash,
+            });
+            return outcome;
           });
-          logActivity({
-            action: "Fund the demo borrower with HBAR for gas",
-            result: outcome.status === "success" ? "SUCCESS" : "Reverted",
-            txHash: outcome.hash,
-          });
-          return outcome;
-        });
-        if (funding.status !== "success") throw new SetupFailure("Funding the demo borrower with HBAR reverted.");
+          if (funding.status !== "success") throw new SetupFailure("Funding the demo borrower with HBAR reverted.");
+        }
 
         // The bill's control list is an allowlist. The destination of every hold needs an entry, because execute
         // delivers units to it. The repo contract needs none: it is only an escrow.
@@ -433,6 +471,7 @@ export async function runSetup(): Promise<void> {
           const listed = await execute({
             account: operator.account,
             action: `Allowlist the ${who} on the bill`,
+            gateId: "allowlist-" + who,
             to: bill.address,
             abi: billAbi,
             functionName: "addToControlList",
@@ -457,6 +496,7 @@ export async function runSetup(): Promise<void> {
         const borrowerAssociated = await execute({
           account: borrower,
           action: "Associate the stablecoin to the borrower",
+          gateId: "associate-borrower",
           to: stablecoin.token.address,
           abi: cashAbi,
           functionName: "associate",
@@ -467,12 +507,26 @@ export async function runSetup(): Promise<void> {
         await execute({
           account: operator.account,
           action: "Associate the stablecoin to the lender",
+          gateId: "associate-lender",
           to: stablecoin.token.address,
           abi: cashAbi,
           functionName: "associate",
           args: [],
           gas: GAS_ASSOCIATE,
         });
+        if (currentGate()) {
+          const [supplier, associated] = await Promise.all([
+            read<boolean>(stablecoin.proxy.address, stablecoinAbi, "isUnlimitedSupplierAllowance", [lender]),
+            getPublicClient().readContract({
+              address: stablecoin.token.address,
+              abi: cashAbi,
+              functionName: "isAssociated",
+              account: lender,
+            }),
+          ]);
+          if (!supplier || !associated)
+            throw new GateError("The lender's cash-in permission or association is unconfirmed.");
+        }
       },
       () => "Borrower and lender allowlisted; cash-in role to the lender; stablecoin associated to the borrower",
     );
@@ -521,7 +575,11 @@ export async function runSetup(): Promise<void> {
           to: feed.address,
           abi: feedAbi,
           functionName: "setMaturityTimestamp",
-          args: [BigInt(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY))],
+          args: [
+            BigInt(
+              gateValue("positions-maturity", () => String(nowSeconds() + DEMO_BILL_DAYS * Number(SECONDS_PER_DAY))),
+            ),
+          ],
         });
         if (!anchored.ok) refuse("Starting the bill's clock", anchored);
       },
@@ -546,6 +604,11 @@ export async function runSetup(): Promise<void> {
     if (accountId) desk.borrower.accountId = accountId;
     completeSetup(desk);
   } catch (error) {
+    if (currentGate()) {
+      failSetup("Gate setup is incomplete.");
+      if (error instanceof SetupFailure) throw new GateError(error.message);
+      throw error;
+    }
     const message = error instanceof SetupFailure ? error.message : decodeFailure(error).message;
     console.error("[desk/setup]", message);
     failSetup(message);

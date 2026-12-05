@@ -1,4 +1,5 @@
 // Server-only: reads that retry, and sends that never do.
+import { fundGateGas } from "../overnight/gate";
 import { chain, getPublicClient, getWalletClient } from "./clients";
 import { GAS_ESTIMATE_MARGIN_PERCENT } from "./constants";
 import { decodeFailure, isTransient } from "./errors";
@@ -42,6 +43,7 @@ export type SendRequest = {
   value?: bigint;
   /** Fixed gas limit; otherwise the estimate plus a margin. */
   gas?: bigint;
+  checkpoint?: (hash: Hex, nonce: number) => void;
 };
 
 export type SendOutcome = {
@@ -77,6 +79,7 @@ export async function sendTransaction(request: SendRequest): Promise<SendOutcome
     ]),
   );
 
+  await fundGateGas(request.account.address, gas * gasPrice + (request.value ?? 0n));
   const serialized = await wallet.signTransaction({
     account: request.account,
     chain,
@@ -88,7 +91,7 @@ export async function sendTransaction(request: SendRequest): Promise<SendOutcome
     gasPrice,
     nonce,
   });
-  return sendSignedTransaction(serialized, publicClient);
+  return sendSignedTransaction(serialized, publicClient, hash => request.checkpoint?.(hash, nonce));
 }
 
 type ReceiptClient = {
@@ -106,8 +109,13 @@ type ReceiptClient = {
   }>;
 };
 
-export async function sendSignedTransaction(serialized: Hex, client: ReceiptClient): Promise<SendOutcome> {
+export async function sendSignedTransaction(
+  serialized: Hex,
+  client: ReceiptClient,
+  checkpoint?: (hash: Hex) => void,
+): Promise<SendOutcome> {
   const hash = keccak256(serialized);
+  checkpoint?.(hash);
   const submitted = await client.sendRawTransaction({ serializedTransaction: serialized });
   if (submitted.toLowerCase() !== hash.toLowerCase())
     throw new Error("Relay submission hash differs from signed transaction.");

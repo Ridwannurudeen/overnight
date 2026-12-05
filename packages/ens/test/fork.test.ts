@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import {
-  BaseError, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
+  BaseError, createPublicClient, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
   encodeFunctionData, encodeFunctionResult, ExecutionRevertedError, http, isAddressEqual, keccak256, padHex, parseEther, parseTransaction, toHex, TransactionNotFoundError, zeroAddress, zeroHash, type Address, type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -32,21 +32,50 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   await new Promise<void>((resolve, reject) => portServer.close(error => error ? reject(error) : resolve()));
   const forkRpcUrl = process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com";
   const forkBlock = process.env.SEPOLIA_FORK_BLOCK ? BigInt(process.env.SEPOLIA_FORK_BLOCK) : await reader(forkRpcUrl).getBlockNumber();
+  const rpcUrl = `http://127.0.0.1:${port}`;
   const anvil = spawn(process.env.ANVIL_PATH ?? join(homedir(), ".foundry", "bin", process.platform === "win32" ? "anvil.exe" : "anvil"), [
     "--fork-url", forkRpcUrl,
     "--fork-block-number", String(forkBlock), "--chain-id", "11155111", "--port", String(port),
     "--host", "127.0.0.1", "--accounts", "0", "--quiet", "--no-storage-caching",
-  ], { stdio: "ignore", windowsHide: true });
+  ], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  // Keep only known diagnostic tokens: Anvil may include upstream credentials and signed payloads in its errors.
+  const stderr: string[] = [];
+  anvil.stderr.on("data", (chunk: Buffer) => {
+    const tokens = chunk.subarray(0, 20480).toString("utf8").toLowerCase().match(/\b(?:timeout|timed out|connection reset|connection refused|rate limit|429|401|403|502|503|504|insufficient funds|nonce|fee|reverted|panic|database|fork|upstream)\b|-(?:32000|32603)\b/g);
+    if (stderr.length === 8) stderr.shift();
+    stderr.push([...new Set(tokens)].join(",") || "unclassified");
+  });
+  let isolation: { stage: string; since: number; address: Address } | undefined;
+  let attackHash: Hex;
+  let diagnostic: Promise<void> | undefined;
+  function reportIsolation() {
+    if (!isolation || diagnostic) return diagnostic;
+    const { stage, since, address } = isolation;
+    const hash = /^0x[0-9a-f]{64}$/i.test(attackHash ?? "") ? attackHash : undefined;
+    process.stderr.write(`ENS fork block ${forkBlock} | isolation ${stage} | elapsed ${Date.now() - since} ms | transaction ${hash ?? "not returned"}\n`);
+    const local = createPublicClient({ chain: sepolia, transport: http(rpcUrl, { retryCount: 0, timeout: 1500 }) });
+    diagnostic = Promise.all([
+      local.getBlockNumber({ cacheTime: 0 }).then(String, () => "unavailable"),
+      ...(["latest", "pending"] as const).map(blockTag => local.getTransactionCount({ address, blockTag }).then(String, () => "unavailable")),
+      hash ? local.getTransaction({ hash }).then(tx => tx.blockNumber === null ? "pending" : "mined@" + tx.blockNumber, () => "unavailable") : "no hash",
+      hash ? local.getTransactionReceipt({ hash }).then(r => r.status + "@" + r.blockNumber, () => "unavailable") : "no hash",
+    ]).then(([head, latest, pending, tx, receipt]) => {
+      process.stderr.write(`ENS fork head ${head} | nonces latest ${latest}, pending ${pending} | tx ${tx} | receipt ${receipt} | Anvil stderr signals ${stderr.join(" / ") || "none"}\n`);
+    });
+    return diagnostic;
+  }
+  t.signal.addEventListener("abort", () => { void reportIsolation(); }, { once: true });
   let spawnError: Error | undefined;
   anvil.on("error", error => { spawnError = error; });
   t.after(async () => {
-    if (anvil.exitCode === null && anvil.pid) {
-      const exited = once(anvil, "exit");
-      anvil.kill();
-      await exited;
+    try { await reportIsolation(); } finally {
+      if (anvil.exitCode === null && anvil.pid) {
+        const exited = once(anvil, "exit");
+        anvil.kill();
+        await exited;
+      }
     }
   });
-  const rpcUrl = `http://127.0.0.1:${port}`;
   const client = reader(rpcUrl);
   const fork = createTestClient({ chain: sepolia, mode: "anvil", transport: http(rpcUrl) });
   const readyBy = Date.now() + 45000;
@@ -295,7 +324,6 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     assert.equal(result.lenders[1].rateBps, 600);
   });
 
-  let attackHash: `0x${string}`;
   await scenario("notice publication confirms the exact UTF-8 record under the lender's own transaction", async () => {
     const notice = "Terms unchanged \u2013 caf\u00e9";
     const receipt = await publishNotice(client, lenderA, a.name, a.resolver, records.lendingContract, notice);
@@ -317,11 +345,18 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     }
   });
   await scenario("A-to-B write is mined as a revert; B stays unchanged", async () => {
+    const stage = (name: string) => { isolation = { stage: name, since: Date.now(), address: lenderA.account.address }; };
+    stage("proveIsolation");
     assert.deepEqual(await proveIsolation(client, lenderA.account.address, a.name, b.name), { attacker: a.name, victim: b.name, blocked: true, error: "EACUnauthorizedAccountRoles", mode: "eth_call simulation" });
+    stage("discovery before");
     const before = (await discoverLenders(parent, options)).lenders.find(l => l.name === b.name);
+    stage("send");
     attackHash = await lenderA.sendTransaction({ to: b.resolver, data: encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName(b.name), "notice", "Alpha tried to overwrite Beta"] }), gas: 200000n });
+    stage("receipt");
     assert.equal((await client.waitForTransactionReceipt({ hash: attackHash })).status, "reverted");
+    stage("discovery after");
     assert.deepEqual((await discoverLenders(parent, options)).lenders.find(l => l.name === b.name), before);
+    isolation = undefined;
   });
 
   await scenario("lenders have edit roles only and cannot grant roles, change registry pointers, register siblings or change the parent", async () => {
@@ -362,8 +397,10 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "unregister", args: [BigInt(labelhash("beta"))] }));
     await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["beta", owner.account.address, zeroAddress, b.resolver, 0n, 9999999999n] }));
     const now = (await client.getBlock()).timestamp;
-    await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["expired", owner.account.address, zeroAddress, a.resolver, 0n, now + 2n] }));
-    await fork.increaseTime({ seconds: 3 });
+    await fork.setNextBlockTimestamp({ timestamp: now + 1n });
+    const registered = await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["expired", owner.account.address, zeroAddress, a.resolver, 0n, now + 2n] }));
+    assert.equal((await client.getBlock({ blockHash: registered.blockHash })).timestamp, now + 1n);
+    await fork.setNextBlockTimestamp({ timestamp: now + 3n });
     await fork.mine({ blocks: 1 });
     const result = await discoverLenders(parent, options);
     assert.equal(result.lenders.filter(l => l.name === b.name).length, 1);

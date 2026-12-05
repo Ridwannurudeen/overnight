@@ -92,6 +92,7 @@ export const cashAbi = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
   "function allowance(address owner, address spender) view returns (uint256)",
   "function associate() returns (uint256)",
+  "function isAssociated() view returns (bool)",
 ]);
 
 // ------------------------------------------------------ the desk's contracts

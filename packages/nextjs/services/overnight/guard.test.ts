@@ -189,6 +189,7 @@ test("authorized routes validate input before work and refuse financial commands
 
 test("an authenticated writer resumes a later CLI journal and keeps one context for its outbox and operation", async t => {
   const { createScenarioState, RUN_FILE } = await import("./run-state");
+  const { acquireGateLease, createGate, GATE_FILE } = await import("./gate");
   await import("./operator");
   const { getPublicClient } = await import("../repo/clients");
   const { saveStore } = await import("./store");
@@ -237,6 +238,82 @@ test("an authenticated writer resumes a later CLI journal and keeps one context 
     JSON.stringify({ v: 1, provisionId: "test", topicId: null, creation: { attempts: [] }, entries: [] }),
   );
   process.chdir(dir);
+  async function expectHandoffRefusal(reason: RegExp) {
+    const request = req("{}");
+    request.headers.set("x-admin-token", "synthetic-token");
+    let runs = 0;
+    const denied = await signed(request, async () => async () => {
+      runs++;
+      return {};
+    });
+    assert.equal(denied.status, 409);
+    assert.match(await denied.text(), reason);
+    assert.equal(runs, 0);
+  }
+  writePrivateFile(RUN_FILE, "invalid synthetic run state");
+  const release = await acquireGateLease(GATE_FILE);
+  try {
+    await expectHandoffRefusal(/writer lease/i);
+  } finally {
+    await release();
+  }
+  const hash = ("0x" + "b".repeat(64)) as `0x${string}`;
+  const intent = { from: address, to: address, value: 1n, data: "0x" as const };
+  let visible = false;
+  const gate = createGate(GATE_FILE, address, {
+    head: async () => ({ number: 10n, timestamp: 100n }),
+    balance: async () => 100n,
+    proof: async () => {
+      if (!visible) throw Error("receipt not indexed");
+      return { ...intent, hash, nonce: 1, status: "success", logs: [], block: 11n, fee: 1n };
+    },
+  });
+  await assert.rejects(
+    gate.transact(
+      "setup/fund",
+      intent,
+      async cp => {
+        cp!(hash, 1);
+        throw Error("synthetic process stopped");
+      },
+      r => r,
+    ),
+    /pending/i,
+  );
+  await expectHandoffRefusal(/pending|unconfirmed/i);
+  await assert.rejects(acquireGateLease(GATE_FILE), /pending|unconfirmed/i);
+  const recover = await acquireGateLease(GATE_FILE, "recover");
+  try {
+    visible = true;
+    await gate.reconcile();
+  } finally {
+    await recover();
+  }
+  const confirmed = readPrivateFile(GATE_FILE);
+  gate.db.update(s => {
+    s.holds["first-pledge/before"] = { block: "11", balance: "20", held: "0" };
+  });
+  await expectHandoffRefusal(/incomplete.*measurement|measurement.*incomplete/i);
+  const measure = await acquireGateLease(GATE_FILE, "recover");
+  try {
+    gate.db.update(s => {
+      s.holds["first-pledge/after"] = { block: "12", balance: "10", held: "10" };
+    });
+  } finally {
+    await measure();
+  }
+  await (
+    await acquireGateLease(GATE_FILE)
+  )();
+  gate.db.update(s => {
+    s.holds["second-pledge/before"] = { block: "13", balance: "20", held: "0" };
+    s.holds["second-pledge/after"] = { block: "14", balance: "20", held: "10" };
+  });
+  await expectHandoffRefusal(/balanceOf.*includes held bills/i);
+  writePrivateFile(GATE_FILE, "malformed synthetic gate journal");
+  await expectHandoffRefusal(/gate journal/i);
+  writePrivateFile(GATE_FILE, confirmed);
+  unlinkSync(RUN_FILE);
   async function web(step: string) {
     const request = req("{}");
     request.headers.set("x-admin-token", "synthetic-token");
