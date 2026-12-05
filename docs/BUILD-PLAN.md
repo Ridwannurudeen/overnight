@@ -85,7 +85,7 @@ Prepared on 5 Dec: web and ENS dependencies installed; `yarn next:build` passes 
 | `packages/ens` lender directory (`e883e53`) | Committed. 14 tests pass on a Sepolia fork. Cold review says FIX (Task 2). No real Sepolia write |
 | A1 `types.ts`, `policy.ts`, `bot.ts` (`fc1583a`) | Committed, reviewed and fixed |
 | A2 `assess.ts`, `assess.test.ts` (`c4ff040`) | Committed, review clean. Web gates on this commit: types and lint pass, 77 of 77 tests pass. Never called the real model |
-| Everything below | Not started |
+| Everything below | Not started. A proving run of Task 0 on 5 Dec was stopped and committed nothing |
 
 Testnet address (public): `0x4a1f5290801049822C7b03C512C5Fd7098D0025d`. Its key is in `packages/nextjs/.env.local`. On 5 Dec it received 0.05 Sepolia ETH; it had no Hedera HBAR yet and `ANTHROPIC_API_KEY` was empty. `bash docs/ai/run-plan.sh check` shows the current state.
 
@@ -322,11 +322,19 @@ Tests: `signing routes refuse without the token`; `refuse when the token is unse
 | `ANTHROPIC_API_KEY` | typed by the owner into `packages/nextjs/.env.local`, on an account with credit | needed from Task 8 |
 | Go for testnet signing | `OVERNIGHT_TESTNET_GO=yes`, or one sentence in your chat | covers demo accounts, contracts, loans and ENS names on testnets only |
 
-`HEDERA_OPERATOR_ID` is filled by the runner from the mirror node once the address is funded.
+The runner fills `HEDERA_OPERATOR_ID` once the address is funded. Outside the runner, set only that line with a few lines of Node that read `https://testnet.mirrornode.hedera.com/api/v1/accounts/<address>`, without printing the file.
 
 ### HBAR budget
 
 Gas price read on 5 Dec: 0.00000203 HBAR per gas, and Hedera bills at least 80% of the limit. At the starter kit's limits: bond deployment up to 16 HBAR, each association or token approval 1.6, each hold 1.0, each issue 1.1; stablecoin creation sends 40 and gets part back; the market deployment is estimated at 11. Record real spend in Task 7. Fund each new demo account with 5 HBAR and top up only when needed. If the balance covers only one full demo run, do Task 10 once, record it, and do not rerun for polish.
+
+## Task 6b: Fund the project address (only if the owner asks for it)
+
+**File:** `packages/nextjs/scripts/fund.ts`, run with `node --env-file=.env.local --import tsx scripts/fund.ts --send`.
+
+- [ ] Load `FUNDER_KEY` from the environment; never print it. Refuse unless the chain id from `https://testnet.hashio.io/api` is 296 and the key's address equals the sender the owner named in their go.
+- [ ] Refuse without `--send`, and refuse if the project address already holds 400 HBAR. Send 400 HBAR (18 decimals on this RPC) to the project address once, wait for the receipt, print the HashScan link and both balances.
+- [ ] Commit the script without any key. Tell the owner to delete `FUNDER_KEY`.
 
 ## Task 7 (B1): The gate, two hours maximum
 
