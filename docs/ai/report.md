@@ -620,3 +620,27 @@ its configured numeric ID rather than forced to the project address. The project
 key remains the separate Sepolia signer. No private configuration was inspected.
 The newly supplied agreed change brief is read; its values and later changes are
 not applied in this gate commit. The plan import/revision is next.
+
+## 2026-12-05 — Agreed plan revision imported
+
+After Task7 committed83b1ce8, read the agreed brief completely. Copied its exact
+bytes starting at its second top-level title to docs/ai/plan-delta-final.md.
+Copied all four supplied Markdown critique records byte-for-byte into
+ docs/ai/critique/ and verified their SHA-256 equality. These are supplied records
+for Task13b, not additional unreviewed implementation instructions or claims
+that Codex invoked their named external models.
+
+Updated BUILD-PLAN with the new mandatory6c.1/6c.2/6d/E0 sequence, 8a→9a→8b split,
+values, own-name lender acceptance, notice extraction, separate feed, conditional
+extras and cut deadlines. New results remain unverified until their code and
+tests land. The existing test runner is node:test rather than the brief's
+Vitest wording; no framework migration is introduced. New deltas do not edit
+Task7 gate/repo files or services/repo/constants.ts. Source is unchanged in this
+documentation commit; previously green checks apply, and document diff checks
+and copy equality were verified.
+
+Owner selected overnight.gudman.xyz for the deployment runbook. No deployment,
+signing or second ENS builder was authorized. A configured Portal Hedera operator
+is used as configured; skip6b when its ID is set. The project key remains the
+separate Sepolia signer. No actual private file was inspected. Next:6c.1 values,
+property sweeps and guardian regression, then the stated commit order.
