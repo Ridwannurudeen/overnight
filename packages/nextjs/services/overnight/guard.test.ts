@@ -75,6 +75,7 @@ test("concurrent matching assessments share one dispatch; durable HTTP attempt b
   const guard = createPreviewGuard(() => time, path);
   const result = {
     status: "assessed",
+    instructionAttempt: false,
     confidenceBps: 10000,
     reason: "Same",
     avoid: false,
@@ -145,6 +146,7 @@ test("only successful assessments share a ten-minute result, and failed attempts
     calls++;
     return {
       status: "assessed",
+      instructionAttempt: false,
       confidenceBps: 10000,
       reason: "Current",
       avoid: false,
@@ -238,7 +240,7 @@ test("an authenticated writer resumes a later CLI journal and keeps one context 
     JSON.stringify({ v: 1, provisionId: "test", topicId: null, creation: { attempts: [] }, entries: [] }),
   );
   process.chdir(dir);
-  async function expectHandoffRefusal(reason: RegExp) {
+  async function expectHandoffRefusal(reason: RegExp, status = 409) {
     const request = req("{}");
     request.headers.set("x-admin-token", "synthetic-token");
     let runs = 0;
@@ -246,7 +248,7 @@ test("an authenticated writer resumes a later CLI journal and keeps one context 
       runs++;
       return {};
     });
-    assert.equal(denied.status, 409);
+    assert.equal(denied.status, status);
     assert.match(await denied.text(), reason);
     assert.equal(runs, 0);
   }
@@ -326,6 +328,57 @@ test("an authenticated writer resumes a later CLI journal and keeps one context 
     });
     assert.equal(response.status, 200);
     return response.json();
+  }
+  const { NOTICE_FILE } = await import("./notices");
+  const { createFakeScenario } = await import("./fakeMarket");
+  const { createAudit, AUDIT_FILE } = await import("./audit");
+  const { tick } = await import("./run");
+  const { runDeps } = await import("./operator");
+  const { loadContext } = await import("./ledger");
+  createScenarioState(RUN_FILE).start("slice", 1000n);
+  const cleanAudit = readPrivateFile(AUDIT_FILE);
+  const fixture = createFakeScenario(100_000_000_000n, "slice");
+  fixture.hcs.down(true);
+  fixture.deps.audit = createAudit({ file: AUDIT_FILE, transport: fixture.hcs.port });
+  await assert.rejects(tick("agent", fixture.deps), /HCS unavailable/);
+  const pendingAudit = readPrivateFile(AUDIT_FILE);
+  assert.notEqual(cleanAudit, pendingAudit);
+  const oldCache = JSON.stringify({
+    ["a".repeat(64)]: { confidenceBps: 9000, avoid: false, reason: "Earlier", rateBps: null, marginCalls: [] },
+  });
+  writePrivateFile(NOTICE_FILE, oldCache);
+  let outbound = 0;
+  const noNetwork = t.mock.method(globalThis, "fetch", async () => {
+    outbound++;
+    throw Error("Synthetic outbound attempt");
+  });
+  try {
+    const currentRun = readPrivateFile(RUN_FILE);
+    for (const [v, revision] of [
+      [1, "9be25a1"],
+      [2, "e818fa7"],
+    ] as const) {
+      writePrivateFile(RUN_FILE, JSON.stringify({ ...JSON.parse(currentRun), v }));
+      await expectHandoffRefusal(new RegExp("reconcile.*" + revision, "i"));
+      assert.equal(readPrivateFile(AUDIT_FILE), pendingAudit);
+    }
+    writePrivateFile(RUN_FILE, currentRun);
+    await expectHandoffRefusal(/e818fa7/i);
+    assert.throws(() => runDeps(loadContext(undefined, undefined, "handoff")), /e818fa7/i);
+    assert.equal(outbound, 0);
+    assert.deepEqual(fixture.market.sends, []);
+    assert.equal(readPrivateFile(AUDIT_FILE), pendingAudit);
+    assert.equal(readPrivateFile(NOTICE_FILE), oldCache);
+    const malformed = JSON.stringify({ entries: "bad" });
+    writePrivateFile(NOTICE_FILE, malformed);
+    await expectHandoffRefusal(/The server could not complete this request/, 500);
+    assert.equal(readPrivateFile(NOTICE_FILE), malformed);
+    assert.equal(readPrivateFile(AUDIT_FILE), pendingAudit);
+    assert.equal(outbound, 0);
+  } finally {
+    noNetwork.mock.restore();
+    unlinkSync(NOTICE_FILE);
+    writePrivateFile(AUDIT_FILE, cleanAudit);
   }
   await web("web-first");
   const file = join(dir, ".overnight.json");

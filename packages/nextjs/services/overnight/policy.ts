@@ -111,14 +111,20 @@ function assessmentProblem(assessment: Assessment): RejectionReason | null {
     assessment.confidenceBps < 0 ||
     assessment.confidenceBps > 10_000 ||
     typeof assessment.avoid !== "boolean" ||
+    typeof assessment.instructionAttempt !== "boolean" ||
     (assessment.rateBps !== null && !validBps(assessment.rateBps)) ||
     assessment.marginCalls.some(
-      call => !validBps(call.thresholdBps) || call.thresholdBps === 0n || call.effectiveAt < 0n,
+      call =>
+        !validBps(call.thresholdBps) ||
+        call.thresholdBps === 0n ||
+        call.effectiveAt < 0n ||
+        typeof call.quote !== "string" ||
+        !call.quote.trim(),
     )
   )
     return "assessment-parse-error";
   if (assessment.confidenceBps < 8_000) return "assessment-low-confidence";
-  return assessment.avoid ? "assessment-risk" : null;
+  return assessment.avoid || assessment.instructionAttempt ? "assessment-risk" : null;
 }
 
 function lowestThreshold(current: bigint, changes: readonly ThresholdChange[], end: bigint): bigint {
@@ -188,10 +194,13 @@ export function verificationProblem(
 
 export type ExplainCollateral = (name: string, threshold: bigint, bills: bigint, reserve: bigint) => void;
 
+type Strategy = "agent" | "bot" | "floor";
+
 function quoteOffers(
   input: PolicyInput,
   principal: bigint,
   termDays: bigint,
+  strategy: Strategy,
   explain?: ExplainCollateral,
 ): { verdicts: LenderVerdict[]; choice: Quote | null } {
   const verdicts = input.offers.map((offer): LenderVerdict => {
@@ -204,10 +213,11 @@ function quoteOffers(
     if (records.rateBps > input.mandate.maxRateBps) return rejected("rate-cap");
     if (principal > records.maxPrincipal || principal > chain.availableCash) return rejected("lender-capacity");
     if (termDays > records.maxTermDays) return rejected("lender-term");
-    let threshold = chain.liquidationThresholdBps;
-    const problem = assessmentProblem(offer.assessment);
+    let threshold =
+      strategy === "floor" ? min(records.callFloorBps, chain.liquidationThresholdBps) : chain.liquidationThresholdBps;
+    const problem = strategy === "agent" ? assessmentProblem(offer.assessment) : null;
     if (problem) return rejected(problem);
-    if (offer.assessment.status === "assessed") {
+    if (strategy === "agent" && offer.assessment.status === "assessed") {
       if (offer.assessment.rateBps !== null && offer.assessment.rateBps > records.rateBps) {
         return rejected("announced-rate-increase");
       }
@@ -269,7 +279,7 @@ function quoteOffers(
   return { verdicts, choice: quotes[0] ?? null };
 }
 
-export function decidePolicy(input: PolicyInput, explain?: ExplainCollateral): Decision {
+export function decidePolicy(input: PolicyInput, explain?: ExplainCollateral, strategy: Strategy = "agent"): Decision {
   const decision: Decision = {
     inputs: input,
     verdicts: input.offers.map(offer => ({
@@ -293,10 +303,13 @@ export function decidePolicy(input: PolicyInput, explain?: ExplainCollateral): D
       return { ...decision, action: { type: "repay", loanId: loan.id, amount: debt }, reason: "early-repayment" };
     }
     if (input.now >= end) return { ...decision, reason: "loan-matured" };
-    const problem = assessmentProblem(loan.assessment);
+    const problem = strategy === "agent" ? assessmentProblem(loan.assessment) : null;
     const changes = loan.pendingThreshold ? [loan.pendingThreshold] : [];
-    if (loan.assessment.status === "assessed" && !problem) changes.push(...loan.assessment.marginCalls);
-    const threshold = lowestThreshold(loan.liquidationThresholdBps, changes, end);
+    if (strategy === "agent" && loan.assessment.status === "assessed" && !problem)
+      changes.push(...loan.assessment.marginCalls);
+    const current =
+      strategy === "floor" ? min(loan.floorBps, loan.liquidationThresholdBps) : loan.liquidationThresholdBps;
+    const threshold = lowestThreshold(current, changes, end);
     const safeBps = threshold - input.safetyMarginBps;
     const projected = loanDebt(loan, end, input.secondsPerDay);
     const unsafe =
@@ -344,7 +357,7 @@ export function decidePolicy(input: PolicyInput, explain?: ExplainCollateral): D
   if (need.termDays === 0n) return { ...decision, reason: "no-future-inflow" };
   // Refinance cash arrives before the old loan is repaid; only currently free bills may secure it.
   const principal = max(0n, refinanceDebt + need.protectedCash - input.cash);
-  const ranked = quoteOffers(input, principal, need.termDays, explain);
+  const ranked = quoteOffers(input, principal, need.termDays, strategy, explain);
   decision.verdicts = ranked.verdicts;
   const quote = ranked.choice;
   if (!quote) return { ...decision, reason: "no-eligible-offer" };

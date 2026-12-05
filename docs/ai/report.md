@@ -737,3 +737,54 @@ their reruns; no blind timeout retry or skipped assertion is claimed as a fix.
 Unverified: real lender records, real ATS cancellation/refund, actual model
 accuracy and all funded outcomes. No network signing go, push, deployment or
 submission occurred. Next:6d notices, then mandatoryE0 and the8a/9a/8b sequence.
+
+## 2026-12-05 — Task 6d notice evidence and injection checks
+
+Model wire calls now carry ISO-8601 UTC times and nonblank verbatim quotes.
+The shared codec validates exact whole seconds, every quote against the notice,
+and the required instructionAttempt flag. The agreed tripwire can only remove
+an offer. Policy independently rejects the flag even when avoid is false. The
+default SDK client makes one HTTP attempt; its requested server fallback stays
+enabled. All tests used injected responses or offline fetches, not paid calls.
+
+Cache v2 preserves validated provider fields, including original ISO spelling
+and flags, then reapplies quote/tripwire validation on fresh and reopened reads.
+Runtime-only test doubles explicitly have no original provider wire. Decision
+journals are v3. Recognized old cache and journal formats preserve their bytes,
+stop before audit/model/financial writes, and provide fixed prior-revision
+guidance; malformed content remains generic. Web preflight precedes its HCS
+flush, and live dependency construction validates the cache eagerly.
+
+The exact L3/L2/L1, beta, calm and injection notices are present. Trap execution
+requires an explicit valid level and retains its phase's original requirement
+across retry IDs. L3 is only a candidate until Task 8's real ten-of-ten calibration.
+The floor-rule comparison uses projection math without fictional model quotes.
+Three editable presets and quoted evidence were added to the hypothetical
+preview; they neither submit automatically nor publish or execute.
+
+Independent source and visual verdicts APPROVE. The findings covered preflush
+compatibility, changed-level retries, tests failing for unrelated old fields,
+raw provider cache evidence and blank runtime quotes. All were corrected test
+first. See prompts/6d-cold-review.md and reviews/6d-cold-review.md.
+
+Builder affected suites: 228 passes, plus 16 focused boundary cases. Main process:
+**263/263 serial web tests**, no skips/cancellations; types, Next and scoped
+service/UI lint; production build; isolated Forge build and **142 passes** with
+one existing Hedera-only skip. The temporary Forge child was removed. ENS source
+is unchanged; its 36/36 result at e818fa7 remains the latest full ENS run, not a
+newly claimed fork run for this task.
+
+Browser checks passed at 1440/375/320 for actual unconfigured and labelled
+synthetic states. Scroll width equalled client width, with no page errors. All
+three presets filled editable drafts without a request; changed drafts cleared
+stale results. Quoted text matched exactly. An HTML-looking quote remained text,
+created no image and executed nothing. Only explicit preview requests were used,
+with intercepted synthetic responses and no signing calls. Full-page captures
+passed independent visual review. QA server 62552 exited, port 3000 was free,
+and the browser closed. Local mobile element crops caught a sticky header during
+auto-scroll; the clean full-page captures were used for visual review.
+
+Unverified: real model extraction rates, selected ladder, latency, actual public
+names and all funded settlement. No signing go, push, deployment, submission or
+manual private-file inspection occurred. Next: mandatory E0 deployed-resolver
+permission proof, then 8a/9a/8b, continuing offline work while owner gates remain.

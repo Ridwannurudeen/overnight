@@ -6,12 +6,12 @@ import { ApiError } from "./guard";
 import { exclusive } from "./journal";
 import { type Context, loadContext, requireTestnetGo } from "./ledger";
 import { createMarket } from "./market";
-import { NOTICE_FILE, type NoticeCache, createNoticeCache } from "./notices";
+import { NOTICE_FILE, NoticeCacheVersionError, createNoticeCache, readNoticeAssessments } from "./notices";
 import { createChainOfferReader, discoverLenders, loadOffers } from "./offers";
 import { DEMO, lenders } from "./params";
 import { dashboard } from "./public-runtime";
 import type { RunDeps } from "./run";
-import { RUN_FILE, createScenarioState } from "./run-state";
+import { DecisionJournalVersionError, RUN_FILE, createScenarioState } from "./run-state";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,7 +26,16 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
     });
     try {
       if (isRunning()) throw new ApiError(409, "Desk setup is already running.");
-      const run = createScenarioState(RUN_FILE).read();
+      const state = createScenarioState(RUN_FILE);
+      let run: ReturnType<typeof state.read>;
+      try {
+        run = state.read();
+        readNoticeAssessments(NOTICE_FILE);
+      } catch (error) {
+        if (error instanceof NoticeCacheVersionError || error instanceof DecisionJournalVersionError)
+          throw new ApiError(409, error.message);
+        throw error;
+      }
       const kind = run.activeStep && run.steps[run.activeStep]?.command.kind;
       if (kind === "inflow" || kind === "mandate")
         throw new ApiError(
@@ -44,9 +53,9 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
   });
 }
 export function runDeps(ctx: Context): RunDeps {
+  const notices = createNoticeCache(assessAnnouncement, NOTICE_FILE, "handoff");
   const market = createMarket(ctx),
     state = createScenarioState(RUN_FILE);
-  let notices: NoticeCache | undefined;
   return {
     market,
     state,
@@ -59,7 +68,7 @@ export function runDeps(ctx: Context): RunDeps {
         {
           discover: discoverLenders,
           chain: createChainOfferReader(ctx.store.market.address, ctx.desk.token.address),
-          notices: (notices ??= createNoticeCache(assessAnnouncement, NOTICE_FILE, "handoff")),
+          notices,
         },
         ctx.store.parent,
         ctx.store.market.address,

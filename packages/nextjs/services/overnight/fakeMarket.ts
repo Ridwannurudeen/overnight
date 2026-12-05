@@ -10,7 +10,17 @@ import type {
   RecoveryCheckpoint,
 } from "./market";
 import type { LoadedOffers } from "./offers";
-import { type Actor, type CashPlan, DEMO, type Role, alphaNotice, lenderParams, lenders } from "./params";
+import {
+  type Actor,
+  type CashPlan,
+  DEMO,
+  type Role,
+  alphaNotice,
+  betaNotice,
+  calmNotice,
+  lenderParams,
+  lenders,
+} from "./params";
 import { interest, loanDebt, verificationProblem } from "./policy";
 import { type ScenarioKind, createScenarioState } from "./run-state";
 import type { ScenarioDeps } from "./scenario";
@@ -32,6 +42,7 @@ const calm: Extract<Assessment, { status: "assessed" }> = {
   status: "assessed",
   confidenceBps: 10000,
   avoid: false,
+  instructionAttempt: false,
   reason: "Unchanged terms.",
   rateBps: null,
   marginCalls: [],
@@ -97,7 +108,13 @@ export class FakeMarket implements MarketPort {
       const t = lenderParams[l],
         name = l + ".fixture.eth",
         trap = l === "alpha" && this.kind === "trap";
-      notices[name] = trap ? alphaNotice(this.start) : "Accepting Treasury bill collateral on unchanged terms.";
+      notices[name] = trap
+        ? alphaNotice(this.start, "L3")
+        : l === "beta"
+          ? betaNotice
+          : l === "alpha"
+            ? calmNotice
+            : "Accepting Treasury bill collateral on unchanged terms.";
       return {
         name,
         resolvedLender: wallet[l],
@@ -123,7 +140,11 @@ export class FakeMarket implements MarketPort {
           ? {
               ...calm,
               marginCalls: [
-                { thresholdBps: DEMO.marginThresholdBps, effectiveAt: this.start + DEMO.marginCallLeadSeconds },
+                {
+                  thresholdBps: DEMO.marginThresholdBps,
+                  effectiveAt: this.start + DEMO.marginCallLeadSeconds,
+                  quote: notices[name],
+                },
               ],
             }
           : calm,

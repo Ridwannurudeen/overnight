@@ -15,6 +15,7 @@ import { test } from "node:test";
 
 const ok: Assessment = {
   status: "assessed",
+  instructionAttempt: false,
   confidenceBps: 10000,
   avoid: false,
   reason: "Unchanged",

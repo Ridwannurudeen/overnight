@@ -17,9 +17,18 @@ const assessment = z.union([
     status: z.literal("assessed"),
     confidenceBps: z.number(),
     avoid: z.boolean(),
+    instructionAttempt: z.boolean(),
     reason: z.string(),
     rateBps: integer.nullable(),
-    marginCalls: z.array(threshold),
+    marginCalls: z.array(
+      threshold.extend({
+        quote: z
+          .string()
+          .min(1)
+          .max(16_000)
+          .refine(text => !!text.trim()),
+      }),
+    ),
   }),
   z.strictObject({ status: z.enum(["refused", "parse-error"]), reason: z.string() }),
 ]);
@@ -164,11 +173,19 @@ const step = z.strictObject({
   attempt: z.number().int().nonnegative(),
   done: z.boolean(),
 });
+export class DecisionJournalVersionError extends Error {}
 const schema = z.strictObject({
-  v: z.literal(2, {
-    error:
-      "Unsupported decision journal version. Reconcile pre-floor operations with revision 9be25a1 before upgrading.",
-  }),
+  v: z.preprocess(value => {
+    if (value === 1 || value === 2) {
+      const revision = value === 1 ? "9be25a1" : "e818fa7";
+      throw new DecisionJournalVersionError(
+        "Unsupported decision journal version. Reconcile outstanding operations with revision " +
+          revision +
+          " before upgrading.",
+      );
+    }
+    return value;
+  }, z.literal(3)),
   active: z.string().nullable(),
   guardianActive: z.string().nullable(),
   activeStep: z.string().nullable(),
@@ -180,7 +197,7 @@ const schema = z.strictObject({
 export const RUN_FILE = ".overnight-run.json";
 export function createScenarioState(file?: string) {
   const db = journal(file, schema, () => ({
-    v: 2 as const,
+    v: 3 as const,
     active: null,
     guardianActive: null,
     activeStep: null,

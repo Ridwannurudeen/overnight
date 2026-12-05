@@ -150,8 +150,10 @@ function permitted(actor: Actor, snap: string, expected: ScenarioRequirement | n
     notices[alpha.name] === t.notice &&
     v?.status === "assessed" &&
     !v.avoid &&
+    v.instructionAttempt === false &&
     v.confidenceBps >= 8000 &&
     v.marginCalls.length === 1 &&
+    t.notice.includes(v.marginCalls[0].quote) &&
     v.marginCalls[0].thresholdBps === BigInt(t.threshold) &&
     v.marginCalls[0].effectiveAt === BigInt(t.at),
   );

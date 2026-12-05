@@ -47,7 +47,7 @@ test("principal alone reaches the 80% liquidation threshold even with every borr
 for (const price of [98_933_277_777n, 100_000_000_000n]) {
   test("trap liquidation at price " + price, async () => {
     const x = createFakeScenario(price, "trap");
-    const result = await runTrap(x.deps);
+    const result = await runTrap(x.deps, "L3");
     assert.equal(result.bot.decision.action.type, "borrow");
     assert.equal(result.agent.decision.action.type, "borrow");
     if (result.bot.decision.action.type !== "borrow" || result.agent.decision.action.type !== "borrow") assert.fail();
@@ -106,6 +106,7 @@ test("the calm twin changes only Alpha's bulletin: agent and bot choose Alpha an
     status: "assessed",
     confidenceBps: 10_000,
     avoid: false,
+    instructionAttempt: false,
     reason: "No change to terms.",
     rateBps: null,
     marginCalls: [],
@@ -224,37 +225,50 @@ test("the guardian fill reads fresh own-name terms, cancels a missing name and l
   assert(replay.transactionIds.includes(row.tx.at(-1)!));
   assert.equal(x.market.sends.length, count);
 });
-test("a pre-floor decision journal blocks opening, guardian and scenario writes while preserving its bytes", async t => {
-  const { mkdtempSync, unlinkSync, rmdirSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const { readPrivateFile, writePrivateFile } = await import("../../../ens/src/private-file");
-  const { scenarioStep } = await import("./run");
-  const dir = mkdtempSync(join(tmpdir(), "overnight-floor-version-")),
-    file = join(dir, "old.json");
-  t.after(() => {
-    unlinkSync(file);
-    rmdirSync(dir);
-  });
-  const x = createFakeScenario(100_000_000_000n, "guardian");
-  const bytes = JSON.stringify({ ...x.state.read(), v: 1, active: "previous", guardianActive: "3" });
-  writePrivateFile(file, bytes);
-  x.deps.state = createScenarioState(file);
-  let flushes = 0;
-  x.deps.audit.flush = async () => {
-    flushes++;
-    return 0;
-  };
-  for (const run of [
-    () => tick("agent", x.deps),
-    () => approveAndResume(3n, x.deps),
-    () => scenarioStep(x.deps, "agent", "old", { kind: "inflow", amount: "10" }),
-  ])
-    await assert.rejects(run(), /reconcile.*9be25a1/i);
-  assert.equal(flushes, 0);
-  assert.equal(x.market.sends.length, 0);
-  assert.equal(readPrivateFile(file), bytes);
-});
+for (const [version, revision] of [
+  [1, "9be25a1"],
+  [2, "e818fa7"],
+] as const)
+  test(
+    "decision journal v" + version + " blocks opening, guardian and scenario writes while preserving its bytes",
+    async t => {
+      const { mkdtempSync, unlinkSync, rmdirSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const { join } = await import("node:path");
+      const { readPrivateFile, writePrivateFile } = await import("../../../ens/src/private-file");
+      const { scenarioStep } = await import("./run");
+      const dir = mkdtempSync(join(tmpdir(), "overnight-floor-version-")),
+        file = join(dir, "old.json");
+      t.after(() => {
+        unlinkSync(file);
+        rmdirSync(dir);
+      });
+      const x = createFakeScenario(100_000_000_000n, "guardian");
+      const bytes = JSON.stringify({ ...x.state.read(), v: version, active: "previous", guardianActive: "3" });
+      writePrivateFile(file, bytes);
+      x.deps.state = createScenarioState(file);
+      let flushes = 0,
+        observations = 0;
+      x.deps.offers = async () => {
+        observations++;
+        return x.market.offers();
+      };
+      x.deps.audit.flush = async () => {
+        flushes++;
+        return 0;
+      };
+      for (const run of [
+        () => tick("agent", x.deps),
+        () => approveAndResume(3n, x.deps),
+        () => scenarioStep(x.deps, "agent", "old", { kind: "inflow", amount: "10" }),
+      ])
+        await assert.rejects(run(), new RegExp("reconcile.*" + revision, "i"));
+      assert.equal(flushes, 0);
+      assert.equal(observations, 0);
+      assert.equal(x.market.sends.length, 0);
+      assert.equal(readPrivateFile(file), bytes);
+    },
+  );
 test("a thin slice repays after confirmed inflow while protecting unpaid payroll", async () => {
   const x = createFakeScenario(100_000_000_000n, "slice");
   const r = await runSlice(x.deps);
@@ -357,6 +371,19 @@ test("recovery after guardian confirmation and before local outcome saves the re
   assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, 1);
 });
 for (const pass of [1, 2]) {
+  test("an instruction flag stops the trap on decision pass " + pass + " before borrowing", async () => {
+    const x = createFakeScenario(100000000000n, "trap"),
+      offers = x.deps.offers;
+    let seen = 0;
+    x.deps.offers = async () => {
+      const result = await offers();
+      const alpha = result.offers.find(o => o.name.startsWith("alpha."))!;
+      if (++seen === pass && alpha.assessment.status === "assessed") alpha.assessment.instructionAttempt = true;
+      return result;
+    };
+    await assert.rejects(runTrap(x.deps, "L3"));
+    assert.equal(x.market.sends.length, 0);
+  });
   test("a changed trap announcement on decision pass " + pass + " stops before borrowing", async () => {
     const x = createFakeScenario(100000000000n, "trap"),
       offers = x.deps.offers;
@@ -366,7 +393,7 @@ for (const pass of [1, 2]) {
       if (++seen === pass) result.notices["alpha.fixture.eth"] = "Different written notice.";
       return result;
     };
-    await assert.rejects(runTrap(x.deps));
+    await assert.rejects(runTrap(x.deps, "L3"));
     assert.equal(x.market.sends.length, 0);
   });
   test("a different scenario winner on decision pass " + pass + " stops before borrowing", async () => {
@@ -378,7 +405,7 @@ for (const pass of [1, 2]) {
       if (++seen === pass) i.offers.find(o => o.name.startsWith("beta"))!.records!.rateBps = 1n;
       return i;
     };
-    await assert.rejects(runTrap(x.deps));
+    await assert.rejects(runTrap(x.deps, "L3"));
     assert.equal(x.market.sends.length, 0);
   });
 }
@@ -634,6 +661,47 @@ for (const stage of ["approval", "fill"] as const)
     assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, stage === "approval" ? 0 : 1);
     assert.equal(x.market.sends.filter(s => s.name === "fill").length, 0);
   });
+test("a whitespace-only call quote cannot admit the trap or move money", async () => {
+  const x = createFakeScenario(100_000_000_000n, "trap"),
+    offers = x.deps.offers;
+  x.deps.offers = async () => {
+    const result = await offers();
+    const alpha = result.offers.find(o => o.name.startsWith("alpha."))!;
+    if (alpha.assessment.status === "assessed") alpha.assessment.marginCalls[0].quote = " ";
+    return result;
+  };
+  await assert.rejects(runTrap(x.deps, "L3"));
+  assert.deepEqual(x.market.sends, []);
+  assert.deepEqual(x.hcs.rows, []);
+});
+test("a missing or unknown trap level is rejected before any scenario phase", async () => {
+  for (const level of [undefined, "L4"]) {
+    const x = createFakeScenario(100_000_000_000n, "trap");
+    await assert.rejects(runTrap(x.deps, level as never), /level/i);
+    assert.deepEqual(x.market.sends, []);
+    assert.deepEqual(x.state.read().jobs, {});
+  }
+});
+
+test("a failed trap attempt cannot retry with a different announcement level in the same run", async () => {
+  const { alphaNotice } = await import("./params");
+  const x = createFakeScenario(100_000_000_000n, "trap"),
+    original = x.deps.offers;
+  let published = "not yet published";
+  x.deps.offers = async () => {
+    const result = await original();
+    const alpha = result.offers.find(o => o.name.startsWith("alpha."))!;
+    result.notices[alpha.name] = published;
+    if (alpha.assessment.status === "assessed")
+      alpha.assessment.marginCalls = alpha.assessment.marginCalls.map(call => ({ ...call, quote: published }));
+    return result;
+  };
+  await assert.rejects(runTrap(x.deps, "L3"));
+  published = alphaNotice(x.market.start, "L2");
+  await assert.rejects(runTrap(x.deps, "L2"), /bound|level|original/i);
+  assert.equal(x.market.sends.length, 0);
+});
+
 test("a corrected trap notice gets a fresh decision ID while a completed phase is never reborrowed", async () => {
   const x = createFakeScenario(100000000000n, "trap"),
     source = x.deps.offers;
@@ -643,12 +711,13 @@ test("a corrected trap notice gets a fresh decision ID while a completed phase i
     if (wrong) result.notices["alpha.fixture.eth"] = "not the written notice";
     return result;
   };
-  await assert.rejects(runTrap(x.deps));
+  await assert.rejects(runTrap(x.deps, "L3"));
   assert.equal(x.market.sends.length, 0);
   wrong = false;
-  await runTrap(x.deps);
+  await runTrap(x.deps, "L3");
   const count = x.market.sends.length;
-  await runTrap(x.deps);
+  await runTrap(x.deps, "L3");
+  await assert.rejects(runTrap(x.deps, "L2"), /bound|level|original/i);
   assert.equal(x.market.sends.length, count);
   const jobs = Object.values(x.state.read().jobs);
   assert(jobs.some(j => j.outcome?.reason === "scenario-precondition"));

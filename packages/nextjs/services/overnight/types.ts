@@ -8,9 +8,10 @@ export type Assessment =
       status: "assessed";
       confidenceBps: number;
       avoid: boolean;
+      instructionAttempt: boolean;
       reason: string;
       rateBps: bigint | null;
-      marginCalls: readonly ThresholdChange[];
+      marginCalls: readonly (ThresholdChange & { quote: string })[];
     }
   | { status: "refused" | "parse-error"; reason: string };
 

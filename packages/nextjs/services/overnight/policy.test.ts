@@ -1,4 +1,4 @@
-import { decideBot } from "./bot";
+import { decideBot, decideFloorRule } from "./bot";
 import { DEMO, lenderParams } from "./params";
 import { decidePolicy, fundingNeed, interest, loanDebt } from "./policy";
 import type { Assessment, LenderOffer, OfferRecords, OpenLoan, PolicyInput, RejectionReason } from "./types";
@@ -17,6 +17,7 @@ const NOW = 1_800_000_000n;
 function assessment(patch: Partial<Extract<Assessment, { status: "assessed" }>> = {}): Assessment {
   return {
     status: "assessed",
+    instructionAttempt: false,
     confidenceBps: 9_000,
     avoid: false,
     reason: "No tightening announced.",
@@ -237,7 +238,9 @@ const rejectionCases: [RejectionReason, (state: PolicyInput) => void][] = [
   [
     "unsafe-threshold",
     state => {
-      state.offers[0].assessment = assessment({ marginCalls: [{ thresholdBps: 500n, effectiveAt: NOW }] });
+      state.offers[0].assessment = assessment({
+        marginCalls: [{ thresholdBps: 500n, effectiveAt: NOW, quote: "This desk is calling to 5%." }],
+      });
     },
   ],
   [
@@ -390,7 +393,9 @@ test("ranks by exact total interest and breaks ties deterministically without mu
 test("the trap: bot picks cheap verified lender; policy refuses announced unsafe margin call", () => {
   const cheap = offer({ lender: OTHER, rateBps: 100n });
   cheap.name = "cheap.lenders.eth";
-  cheap.assessment = assessment({ marginCalls: [{ thresholdBps: 8_000n, effectiveAt: NOW + DAY }] });
+  cheap.assessment = assessment({
+    marginCalls: [{ thresholdBps: 8_000n, effectiveAt: NOW + DAY, quote: "We will call to 80% tomorrow." }],
+  });
   const invalid = offer({ rateBps: 0n });
   invalid.name = "broken.lenders.eth";
   invalid.chain!.haircutBps = 600n;
@@ -411,7 +416,10 @@ test("the trap: bot picks cheap verified lender; policy refuses announced unsafe
 test("announcements cannot loosen thresholds, rates, caps, sizing, or guardian approval", () => {
   const state = input();
   const before = decidePolicy(state);
-  state.offers[0].assessment = assessment({ rateBps: 0n, marginCalls: [{ thresholdBps: 10_000n, effectiveAt: NOW }] });
+  state.offers[0].assessment = assessment({
+    rateBps: 0n,
+    marginCalls: [{ thresholdBps: 10_000n, effectiveAt: NOW, quote: "This loan may run at 100%." }],
+  });
   const after = decidePolicy(state);
   assert.deepEqual(after.action, before.action);
   state.mandate.maxRateBps = 359n;
@@ -425,16 +433,31 @@ test("uses the lowest announcement during the full term, ignoring later calls", 
   const state = input();
   state.offers[0].assessment = assessment({
     marginCalls: [
-      { thresholdBps: 8_000n, effectiveAt: NOW + DAY },
-      { thresholdBps: 9_000n, effectiveAt: NOW + 2n * DAY },
-      { thresholdBps: 1n, effectiveAt: NOW + 10n * DAY + 1n },
+      { thresholdBps: 8_000n, effectiveAt: NOW + DAY, quote: "We call to 80% tomorrow." },
+      { thresholdBps: 9_000n, effectiveAt: NOW + 2n * DAY, quote: "The threshold rises to 90% the following day." },
+      {
+        thresholdBps: 1n,
+        effectiveAt: NOW + 10n * DAY + 1n,
+        quote: "The threshold becomes one basis point after the term.",
+      },
     ],
   });
   const result = decidePolicy(state);
   if (result.action.type !== "borrow") assert.fail();
   assert.equal(result.action.quote.lowestThresholdBps, 8_000n);
-  state.offers[0].assessment = assessment({ marginCalls: [{ thresholdBps: 1n, effectiveAt: NOW + 10n * DAY }] });
+  state.offers[0].assessment = assessment({
+    marginCalls: [
+      { thresholdBps: 1n, effectiveAt: NOW + 10n * DAY, quote: "On the last day the threshold is one basis point." },
+    ],
+  });
   assert.equal(decidePolicy(state).verdicts[0].reason, "unsafe-threshold");
+});
+
+test("policy rejects a model instruction flag independently of its avoid field", () => {
+  const state = input();
+  state.offers[0].assessment = assessment({ instructionAttempt: true, avoid: false });
+  assert.equal(decidePolicy(state).verdicts[0].reason, "assessment-risk");
+  assert.equal(decideBot(state).action.type, "borrow");
 });
 
 test("malformed assessment bounds fail closed while the bot does not read them", () => {
@@ -442,7 +465,7 @@ test("malformed assessment bounds fail closed while the bot does not read them",
     assessment({ confidenceBps: NaN }),
     assessment({ confidenceBps: 10_001 }),
     assessment({ rateBps: -1n }),
-    assessment({ marginCalls: [{ thresholdBps: 0n, effectiveAt: NOW }] }),
+    assessment({ marginCalls: [{ thresholdBps: 0n, effectiveAt: NOW, quote: "The stated threshold is zero." }] }),
   ]) {
     const state = input();
     state.offers[0].assessment = bad;
@@ -533,6 +556,21 @@ test("early repay protects obligations and buffer, and needs no oracle or new ma
   assert.notEqual(decidePolicy(state).action.type, "repay");
 });
 
+test("floor comparison uses the immutable loan floor without creating an announced or on-chain call", () => {
+  const state = active({ loan: loan({ floorBps: 4000n }), cash: 40000n });
+  const original = structuredClone(state);
+  assert.equal(decideBot(state).reason, "loan-safe");
+  const projected = decideFloorRule(state);
+  assert.equal(projected.action.type, "top-up");
+  assert.strictEqual(projected.inputs, state);
+  assert.deepEqual(projected.inputs, original);
+  assert.equal(projected.inputs.loan?.pendingThreshold, null);
+  assert.deepEqual(
+    projected.inputs.loan?.assessment.status === "assessed" && projected.inputs.loan.assessment.marginCalls,
+    [],
+  );
+});
+
 test("a healthy funded loan waits without reacquiring collateral", () => {
   const result = decidePolicy(active({ freeBills: 0n }));
   assert.deepEqual(result.action, { type: "wait" });
@@ -542,7 +580,11 @@ test("a healthy funded loan waits without reacquiring collateral", () => {
 for (const announced of [false, true]) {
   test(`responds to ${announced ? "announced" : "scheduled"} margin call before it becomes effective with minimum cash top-up`, () => {
     const call = { thresholdBps: 4_000n, effectiveAt: NOW + DAY };
-    const position = loan(announced ? { assessment: assessment({ marginCalls: [call] }) } : { pendingThreshold: call });
+    const position = loan(
+      announced
+        ? { assessment: assessment({ marginCalls: [{ ...call, quote: "Tomorrow the threshold is 40%." }] }) }
+        : { pendingThreshold: call },
+    );
     const state = active({ loan: position, cash: 40_000n });
     const result = decidePolicy(state);
     if (result.action.type !== "top-up") assert.fail();

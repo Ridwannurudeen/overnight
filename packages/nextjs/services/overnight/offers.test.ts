@@ -1,4 +1,5 @@
 import type { DiscoveryResult, LenderTerms } from "../../../ens/src/index";
+import { assessAnnouncement } from "./assess";
 import { createNoticeCache } from "./notices";
 import { type OfferSources, createChainOfferReader, loadOffers } from "./offers";
 import { decidePolicy } from "./policy";
@@ -43,6 +44,7 @@ function sources(result: DiscoveryResult = { lenders: [terms], rejected: [] }): 
     }),
     notices: createNoticeCache(async () => ({
       status: "assessed",
+      instructionAttempt: false,
       confidenceBps: 9_000,
       avoid: false,
       reason: "No changes.",
@@ -97,6 +99,45 @@ test("a matching lender becomes an offer with chain terms and assessment", async
   assert.equal(loaded.notices[terms.name], terms.notice);
   assert.deepEqual(loaded.rejected, []);
   assert.equal(decidePolicy(input(loaded.offers)).action.type, "borrow");
+});
+
+test("a discovery scan uses one SDK request per uncached lender notice and shares the result on reread", async () => {
+  const input = sources({
+    lenders: [terms, { ...terms, name: "beta.lenders.eth", account: other, notice: "Another bulletin." }],
+    rejected: [],
+  });
+  const reads: string[] = [];
+  input.notices = createNoticeCache((notice, now) =>
+    assessAnnouncement(notice, now, {
+      beta: {
+        messages: {
+          async create(p) {
+            reads.push(JSON.parse(String(p.messages[0].content)).announcement);
+            return {
+              stop_reason: "end_turn",
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    confidenceBps: 9000,
+                    avoid: false,
+                    instructionAttempt: false,
+                    reason: "No change.",
+                    rateBps: null,
+                    marginCalls: [],
+                  }),
+                },
+              ],
+            };
+          },
+        },
+      },
+    }),
+  );
+  const first = await loadOffers(input, "lenders.eth", market, 2, 1000n);
+  assert(first.offers.every(o => o.assessment.status === "assessed"));
+  await loadOffers(input, "lenders.eth", market, 2, 2000n);
+  assert.deepEqual(reads, [terms.notice, "Another bulletin."]);
 });
 
 test("records naming another market give market-mismatch in the policy", async () => {

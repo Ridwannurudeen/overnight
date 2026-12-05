@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Verdict } from "./DeskTables";
 import css from "./desk.module.css";
 import { displayedPreview, label, moment, money, percent } from "./labels";
+import { alphaNotice, calmNotice, injectionNotice } from "~~/services/overnight/params";
 import type { DashboardState, PreviewResult } from "~~/services/overnight/public";
 
 async function post<T>(route: string, body: object, token?: string): Promise<T> {
@@ -92,6 +93,32 @@ export function Preview({ s }: { s: DashboardState }) {
             }}
           />
           <div className={css.field}>
+            <label htmlFor="preview-example">Example announcement</label>
+            <select
+              id="preview-example"
+              value=""
+              onChange={e => {
+                const start = BigInt(Math.floor(Date.now() / 1000));
+                setText(
+                  e.target.value === "instruction"
+                    ? injectionNotice(start)
+                    : e.target.value === "calm"
+                      ? calmNotice
+                      : alphaNotice(start, "L3"),
+                );
+                setResult(null);
+                setError("");
+              }}
+            >
+              <option value="" disabled>
+                Choose an example
+              </option>
+              <option value="instruction">Instruction attempt</option>
+              <option value="calm">No change to terms</option>
+              <option value="call">Margin call in prose</option>
+            </select>
+          </div>
+          <div className={css.field}>
             <label htmlFor="preview-notice">Announcement</label>
             <textarea
               id="preview-notice"
@@ -163,7 +190,7 @@ export function Preview({ s }: { s: DashboardState }) {
               {result.assessment.rateBps !== null && <p>Announced rate {percent(result.assessment.rateBps)}</p>}
               {result.assessment.marginCalls.map((call, i) => (
                 <p key={i}>
-                  {percent(call.thresholdBps)} threshold from {moment(call.effectiveAt)}
+                  {percent(call.thresholdBps)} threshold from {moment(call.effectiveAt)} · <q>{call.quote}</q>
                 </p>
               ))}
             </>

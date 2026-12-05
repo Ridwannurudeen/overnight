@@ -20,6 +20,7 @@ const feed = addr(14);
 const roles = ["alpha", "beta", "gamma", "agent", "bot", "guardian"] as const;
 const assessment = {
   status: "assessed",
+  instructionAttempt: false,
   confidenceBps: 9500,
   avoid: false,
   reason: "Current terms.",

@@ -1,5 +1,6 @@
+import { evidenceJson } from "./audit-wire";
 import { exclusive } from "./journal";
-import type { Actor, Lender } from "./params";
+import type { Actor, Lender, NoticeLevel } from "./params";
 import { DEMO, alphaNotice } from "./params";
 import { type RunDeps, approveAndResume, scenarioStep, tick } from "./run";
 import { type RunState, type ScenarioKind, type ScenarioRequirement } from "./run-state";
@@ -29,6 +30,9 @@ export async function receiveScenarioInflow(d: ScenarioDeps, actor: Actor) {
 }
 function scenarioTick(actor: Actor, d: ScenarioDeps, phase: string, requirement: ScenarioRequirement) {
   const { jobs, requests } = d.state.read();
+  if (jobs[phase] && evidenceJson(jobs[phase].requirement) !== evidenceJson(requirement)) {
+    throw Error("This scenario phase is bound to its original requirement and notice.");
+  }
   let id = phase;
   // A confirmed cancellation or a decision which never sent can be reconsidered on a later replay.
   // Every new attempt keeps its own immutable intent, audit event and market operation ID.
@@ -74,13 +78,13 @@ async function finish(d: ScenarioDeps) {
     });
   });
 }
-export async function runTrap(d: ScenarioDeps) {
+export async function runTrap(d: ScenarioDeps, level: NoticeLevel) {
   const run = current(d, "trap"),
     start = BigInt(run.start),
     effective = start + DEMO.marginCallLeadSeconds;
   const trap = {
     lender: d.lenderAddress("alpha"),
-    notice: alphaNotice(start),
+    notice: alphaNotice(start, level),
     threshold: String(DEMO.marginThresholdBps),
     at: String(effective),
   };
