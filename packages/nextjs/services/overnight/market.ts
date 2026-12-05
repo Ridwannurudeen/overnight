@@ -1,4 +1,4 @@
-import { billAbi, cashAbi, feedAbi } from "../repo/abi";
+import { billAbi, cashAbi } from "../repo/abi";
 import { GAS_CREATE_HOLD, GAS_HTS_APPROVE, GAS_HTS_TRANSFER, PARTITION } from "../repo/constants";
 import type { Entity } from "../repo/desk";
 import { toInt64 } from "../repo/math";
@@ -16,22 +16,20 @@ import {
   transact,
   view,
 } from "./ledger";
-import { readChainOfferAt } from "./offers";
+import { observeMarket } from "./observation";
 import { type Actor, type CashPlan, DEMO, type Lender, type Role, lenders } from "./params";
-import { interest, verificationProblem } from "./policy";
+import { interest } from "./policy";
 import { type Adjustment, type Opening, sequence } from "./store";
-import type { Action, Assessment, LenderOffer, PolicyInput, Quote } from "./types";
+import type { Action, LenderOffer, PolicyInput, Quote } from "./types";
 import {
   type Address,
   type ContractFunctionReturnType,
   type Hex,
   decodeEventLog,
-  isAddress,
   isAddressEqual,
   keccak256,
   stringToHex,
   toEventSelector,
-  zeroAddress,
 } from "viem";
 
 export type { Context } from "./ledger";
@@ -48,15 +46,7 @@ type OperationStatus = Context["store"]["operations"][string]["status"] | "unsee
 type MoneyAction = Exclude<Action, { type: "wait" } | { type: "refuse" }>;
 type Operation = { id: string; binding: string };
 class UnfillableRequest extends Error {}
-export class MarketObservationPendingError extends Error {
-  constructor(
-    readonly actor: Actor,
-    readonly phase: "filling" | "settling",
-  ) {
-    super("The " + actor + " loan is " + phase + ". Retry the observation after transaction recovery.");
-    this.name = "MarketObservationPendingError";
-  }
-}
+export { MarketObservationPendingError } from "./observation";
 export type PendingRequest = {
   actor: Actor;
   requestId: bigint;
@@ -328,6 +318,7 @@ export function createMarket(ctx: Context): MarketPort {
         approval.liquidatedOriginal = liquidated;
       }
       state.loanId = String(newId);
+      state.lenderName = flow.lenderName;
       closeOperation(flow.id, liquidated ? "cancelled" : "complete");
       clearOpening(actor);
     });
@@ -464,6 +455,7 @@ export function createMarket(ctx: Context): MarketPort {
     };
     const holdId = await ledger.predictHold(borrower, ctx.desk.bill.address, h);
     const flow: Opening = {
+      lenderName: q.name,
       id: op.id,
       lender: q.lender,
       principal: String(q.principal),
@@ -574,6 +566,7 @@ export function createMarket(ctx: Context): MarketPort {
           else
             put(ctx, () => {
               s.loanId = String(lid);
+              s.lenderName = null;
               clearOpening(actor);
             });
           return recovery();
@@ -706,135 +699,19 @@ export function createMarket(ctx: Context): MarketPort {
     }
   }
   async function observe(actor: Actor, offers: readonly LenderOffer[], plan: CashPlan): Promise<PolicyInput> {
-    const observableLoanId = () => {
-      const { loanId, opening } = ctx.store.loans[actor];
-      const phase = opening?.phase;
-      if (phase === "filling" || phase === "settling") throw new MarketObservationPendingError(actor, phase);
-      return loanId;
-    };
-    let id = observableLoanId();
-    let head = await ledger.block();
-    const selectedId = observableLoanId();
-    if (selectedId !== id) {
-      id = selectedId;
-      head = await ledger.block();
-      if (observableLoanId() !== id)
-        throw new Error("The loan changed while selecting the observation block. Retry the observation.");
-    }
-    const block = head.number,
-      market = requiredMarket(ctx),
-      borrower = roleAccount(ctx, actor).address;
-    const candidates = [
-      ...ctx.store.accounts.filter(a => lenders.some(l => l === a.role)).map(a => a.address),
-      ...offers.flatMap(o => (o.resolvedLender && isAddress(o.resolvedLender) ? [o.resolvedLender] : [])),
-    ];
-    const unique = [...new Map(candidates.map(a => [a.toLowerCase(), a])).values()];
-    const [
-      secondsPerDay,
-      cashScale,
-      maxAge,
-      decimals,
-      round,
-      cash,
-      freeBills,
-      outstandingPrincipal,
-      m,
-      permissions,
-      currentOffers,
-    ] = await Promise.all([
-      readMarket<bigint>("secondsPerDay", [], block),
-      readMarket<bigint>("cashScale", [], block),
-      readMarket<bigint>("maxPriceAge", [], block),
-      readMarket<number>("feedDecimals", [], block),
-      view<readonly [bigint, bigint, bigint, bigint, bigint]>(
+    const result = await observeMarket(
+      {
         ledger,
-        ctx.desk.feed.address,
-        feedAbi,
-        "latestRoundData",
-        [],
-        block,
-      ),
-      view<bigint>(ledger, ctx.desk.token.address, cashAbi, "balanceOf", [borrower], block),
-      view<bigint>(ledger, ctx.desk.bill.address, billAbi, "balanceOf", [borrower], block),
-      readMarket<bigint>("outstandingPrincipal", [borrower], block),
-      readMarket<Mandate>("mandates", [borrower], block),
-      Promise.all(unique.map(lender => readMarket<boolean>("lenderAllowed", [borrower, lender], block))),
-      Promise.all(
-        offers.map(async (offer): Promise<LenderOffer> => {
-          const lender = offer.resolvedLender;
-          if (!lender || !isAddress(lender)) return { ...offer, chain: null };
-          try {
-            return {
-              ...offer,
-              chain: await readChainOfferAt(market, ctx.desk.token.address, lender, block, ledger.read),
-            };
-          } catch {
-            return { ...offer, chain: null };
-          }
-        }),
-      ),
-    ]);
-    const mandate = {
-      guardian: isAddressEqual(m[0], zeroAddress) ? null : m[0],
-      principalCap: m[1],
-      maxRateBps: m[2],
-      approvalAbove: m[3],
-      allowedLenders: unique.filter((_, i) => permissions[i]),
-    };
-    const answer = round[1],
-      value8 = decimals <= 8 ? answer * 10n ** BigInt(8 - decimals) : answer / 10n ** BigInt(decimals - 8);
-    const input: PolicyInput = {
-      ...plan,
-      now: head.timestamp,
-      market,
-      borrower,
-      secondsPerDay,
-      cashScale,
-      price: { value8, updatedAt: round[3], maxAge },
-      cash,
-      freeBills,
-      outstandingPrincipal,
-      mandate,
-      offers: currentOffers,
-      loan: null,
-    };
-    if (id !== null) {
-      const [l, p] = await Promise.all([
-        loan(BigInt(id), block),
-        readMarket<Position>("position", [BigInt(id)], block),
-      ]);
-      if (!l.state || p.state !== l.state || !isAddressEqual(l.borrower, borrower))
-        throw new Error("The stored loan cannot be verified for this actor.");
-      if (l.state === 1) {
-        const matching = currentOffers.filter(
-          o =>
-            o.resolvedLender &&
-            isAddress(o.resolvedLender) &&
-            isAddressEqual(o.resolvedLender, l.lender) &&
-            !verificationProblem(input, o),
-        );
-        const assessment: Assessment =
-          matching.length === 1 ? matching[0].assessment : { status: "parse-error", reason: "lender not verifiable" };
-        input.loan = {
-          id: BigInt(id),
-          lender: l.lender,
-          collateral: l.collateral,
-          principal: l.principal,
-          rateBps: l.repoRateBps,
-          openedAt: l.openedAt,
-          termDays: l.termDays,
-          accrued: l.accrued,
-          accruedDay: l.accruedDay,
-          liquidationThresholdBps: p.liquidationThresholdBps,
-          pendingThreshold:
-            p.thresholdEffectiveAt > head.timestamp
-              ? { thresholdBps: p.pendingThresholdBps, effectiveAt: p.thresholdEffectiveAt }
-              : null,
-          assessment,
-        };
-      }
-    }
-    return input;
+        market: requiredMarket(ctx),
+        desk: ctx.desk,
+        accounts: ctx.store.accounts,
+        loan: who => ctx.store.loans[who],
+      },
+      actor,
+      offers,
+      plan,
+    );
+    return result.input;
   }
   const inFlight = (actor: Actor) => {
     const s = ctx.store.loans[actor];

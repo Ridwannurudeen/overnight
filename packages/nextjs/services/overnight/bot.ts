@@ -1,8 +1,8 @@
-import { decidePolicy } from "./policy";
+import { type ExplainCollateral, decidePolicy } from "./policy";
 import type { Assessment, Decision, PolicyInput } from "./types";
 
 // Baseline: the same verification, mandate, cash planning and collateral checks, using the current threshold only.
-export function decideBot(input: PolicyInput): Decision {
+export function decideBot(input: PolicyInput, explain?: ExplainCollateral): Decision {
   const unread: Assessment = {
     status: "assessed",
     confidenceBps: 10_000,
@@ -17,6 +17,6 @@ export function decideBot(input: PolicyInput): Decision {
     offers: input.offers.map(offer => ({ ...offer, assessment: unread })),
     loan: input.loan ? { ...input.loan, assessment: unread } : null,
   };
-  const result = decidePolicy(observed);
+  const result = decidePolicy(observed, explain);
   return { ...result, inputs: input };
 }

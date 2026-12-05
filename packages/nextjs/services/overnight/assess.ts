@@ -61,7 +61,7 @@ export async function assessAnnouncement(
     if (!client) {
       const apiKey = process.env.ANTHROPIC_API_KEY;
       if (!apiKey) return { status: "parse-error", reason: "ANTHROPIC_API_KEY is missing on the server." };
-      client = new Anthropic({ apiKey });
+      client = new Anthropic({ apiKey, logLevel: "off" });
     }
     response = await client.beta.messages.create({
       model: "claude-opus-5-5",

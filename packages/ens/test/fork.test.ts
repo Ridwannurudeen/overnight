@@ -15,7 +15,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { labelhash } from "viem/ens";
 import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi, universalAbi } from "../src/abis.js";
-import { allRoles, createLender, dnsName, editRoles, proveIsolation, quoteParent, reader, registerParent, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
+import { allRoles, createLender, dnsName, editRoles, proveIsolation, publishNotice, quoteParent, reader, registerParent, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
 import { deployment } from "../src/deployment.js";
 import { discoverLenders } from "../src/index.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
@@ -296,6 +296,26 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   });
 
   let attackHash: `0x${string}`;
+  await scenario("notice publication confirms the exact UTF-8 record under the lender's own transaction", async () => {
+    const notice = "Terms unchanged \u2013 caf\u00e9";
+    const receipt = await publishNotice(client, lenderA, a.name, a.resolver, records.lendingContract, notice);
+    assert.equal(receipt.status, "success");
+    const found = (await discoverLenders(parent, options)).lenders.find(l => l.name === a.name)!;
+    assert.equal(found.notice, notice);
+    assert.equal(found.rateBps, 425);
+  });
+  await scenario("a rotated lender account or market at the notice receipt block cannot confirm publication", async () => {
+    for (const index of [1, 2]) {
+      const notice = "Identity check " + index;
+      await withAlphaReply(reply => {
+        const [data, resolver] = decodeFunctionResult({ abi: universalAbi, functionName: "resolve", data: reply.result as Hex });
+        const results = [...decodeFunctionResult({ abi: resolverAbi, functionName: "multicall", data })];
+        results[index] = index === 1 ? encodeAbiParameters([{ type:"address" }], [lenderB.account.address]) : encodeAbiParameters([{ type:"bytes" }], [lenderB.account.address]);
+        const multi = encodeFunctionResult({ abi: resolverAbi, functionName: "multicall", result: results });
+        reply.result = encodeFunctionResult({ abi: universalAbi, functionName: "resolve", result: [multi, resolver] });
+      }, () => assert.rejects(publishNotice(client, lenderA, a.name, a.resolver, records.lendingContract, notice), /confirmed notice/));
+    }
+  });
   await scenario("A-to-B write is mined as a revert; B stays unchanged", async () => {
     assert.deepEqual(await proveIsolation(client, lenderA.account.address, a.name, b.name), { attacker: a.name, victim: b.name, blocked: true, error: "EACUnauthorizedAccountRoles", mode: "eth_call simulation" });
     const before = (await discoverLenders(parent, options)).lenders.find(l => l.name === b.name);

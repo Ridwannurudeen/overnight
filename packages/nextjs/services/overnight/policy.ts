@@ -174,10 +174,13 @@ export function verificationProblem(
   return null;
 }
 
+export type ExplainCollateral = (name: string, threshold: bigint, bills: bigint, reserve: bigint) => void;
+
 function quoteOffers(
   input: PolicyInput,
   principal: bigint,
   termDays: bigint,
+  explain?: ExplainCollateral,
 ): { verdicts: LenderVerdict[]; choice: Quote | null } {
   const verdicts = input.offers.map((offer): LenderVerdict => {
     const rejected = (reason: RejectionReason): LenderVerdict => ({ name: offer.name, reason, quote: null });
@@ -208,8 +211,10 @@ function quoteOffers(
     if (
       collateral > input.freeBills ||
       input.freeBills - collateral + (input.loan?.collateral ?? 0n) < max(1n, input.reserveBills)
-    )
+    ) {
+      explain?.(offer.name, threshold, collateral, max(1n, input.reserveBills));
       return rejected("insufficient-collateral");
+    }
     const oldDebt = input.loan ? loanDebt(input.loan, input.now, input.secondsPerDay) : 0n;
     if (!input.nextInflow || input.cash - fundingNeed(input).protectedCash + input.nextInflow.amount - oldDebt < cost) {
       return rejected("inflow-insufficient");
@@ -251,7 +256,7 @@ function quoteOffers(
   return { verdicts, choice: quotes[0] ?? null };
 }
 
-export function decidePolicy(input: PolicyInput): Decision {
+export function decidePolicy(input: PolicyInput, explain?: ExplainCollateral): Decision {
   const decision: Decision = {
     inputs: input,
     verdicts: input.offers.map(offer => ({
@@ -326,7 +331,7 @@ export function decidePolicy(input: PolicyInput): Decision {
   if (need.termDays === 0n) return { ...decision, reason: "no-future-inflow" };
   // Refinance cash arrives before the old loan is repaid; only currently free bills may secure it.
   const principal = max(0n, refinanceDebt + need.protectedCash - input.cash);
-  const ranked = quoteOffers(input, principal, need.termDays);
+  const ranked = quoteOffers(input, principal, need.termDays, explain);
   decision.verdicts = ranked.verdicts;
   const quote = ranked.choice;
   if (!quote) return { ...decision, reason: "no-eligible-offer" };

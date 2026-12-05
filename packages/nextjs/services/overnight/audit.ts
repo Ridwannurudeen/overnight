@@ -22,7 +22,7 @@ import { isAddressEqual } from "viem";
 import { z } from "zod/v4";
 
 export { type AuditRecord, type PublishedRecord, encodeRecord, evidenceJson, readAuditMessages };
-const FILE = ".overnight-audit.json";
+export const AUDIT_FILE = ".overnight-audit.json";
 const nativeId = z.string().regex(/^\d+\.\d+\.\d+@\d+\.\d{9}$/);
 const ackSchema = z.strictObject({ topicId: topicSchema, sequence: z.number().int().positive().safe().optional() });
 type Ack = z.infer<typeof ackSchema>;
@@ -64,7 +64,7 @@ export interface AuditPort {
   read(limit: number): Promise<PublishedRecord[]>;
   flush(): Promise<number>;
 }
-export function readAuditTopic(file = FILE): string | null {
+export function readAuditTopic(file = AUDIT_FILE): string | null {
   if (!existsSync(file)) return null;
   return z.object({ v: z.literal(1), topicId: topicSchema.nullable() }).parse(JSON.parse(readPrivateFile(file)))
     .topicId;
@@ -330,7 +330,7 @@ function nativeTransport(ctx: Context): HcsTransport {
     },
   };
 }
-export function createHcsAudit(ctx: Context, file = FILE): AuditPort {
+export function createHcsAudit(ctx: Context, file = AUDIT_FILE): AuditPort {
   return createAudit({
     file,
     transport: nativeTransport(ctx),

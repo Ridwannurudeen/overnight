@@ -1,5 +1,5 @@
 import {
-  BaseError, ContractFunctionRevertedError, createPublicClient, decodeFunctionResult, encodeFunctionData, http, isAddressEqual,
+  BaseError, ContractFunctionRevertedError, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, http, isAddressEqual, keccak256,
   parseAbi, size, toHex, zeroAddress,
   type Account, type Address, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
@@ -7,7 +7,7 @@ import { labelhash, namehash, packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { factoryAbi, registrarAbi, registryAbi, resolverAbi, tokenAbi, universalAbi } from "./abis.js";
 import { deployment } from "./deployment.js";
-import { encodeHederaAccount, hederaAccountCoinType, hederaTestnetCoinType, normalizedName, nonzeroAddress, textRecords, type LenderRecords } from "./records.js";
+import { encodeHederaAccount, hederaAccountCoinType, hederaTestnetCoinType, keys, normalizedName, nonzeroAddress, textRecords, type LenderRecords } from "./records.js";
 
 export type Reader = PublicClient<Transport, typeof sepolia>;
 export type Writer = WalletClient<Transport, typeof sepolia, Account>;
@@ -55,9 +55,44 @@ export async function locate(client: Reader, input: string, blockNumber?: bigint
 
 export async function send(client: Reader, wallet: Writer, to: Address, data: Hex) {
   await client.call({ account: wallet.account, to, data });
-  const hash = await wallet.sendTransaction({ to, data });
-  const receipt = await client.waitForTransactionReceipt({ hash });
+  const account = wallet.account;
+  if (account.type !== "local") throw new Error("A local ENS signer is required");
+  let expected: Hex | undefined;
+  const signer: typeof account = { ...account, async signTransaction(tx, options) {
+    const bytes = await account.signTransaction(tx, options);
+    expected = keccak256(bytes);
+    return bytes;
+  }};
+  const hash = await wallet.sendTransaction({ account: signer, to, data });
+  if (!expected || hash.toLowerCase() !== expected.toLowerCase()) throw new Error("Relay hash did not match the locally signed transaction");
+  const receipt = await client.waitForTransactionReceipt({ hash, checkReplacement: false });
+  if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) throw new Error("Receipt did not match the broadcast transaction");
   if (receipt.status !== "success") throw new Error(`Transaction reverted: ${hash}`);
+  return receipt;
+}
+
+export async function publishNotice(client: Reader, wallet: Writer, name: string, resolver: Address, market: Address, notice: string) {
+  await verifyDeployment(client);
+  const data = encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName(name), keys.notice, notice] });
+  const receipt = await send(client, wallet, resolver, data);
+  const [tx, resolved] = await Promise.all([
+    client.getTransaction({ hash: receipt.transactionHash }),
+    resolveCalls(client, name, [
+      encodeFunctionData({ abi: profileAbi, functionName: "text", args: [namehash(name), keys.notice] }),
+      addressQuery(name), addressQuery(name, hederaTestnetCoinType),
+      encodeFunctionData({ abi: profileAbi, functionName: "hasAddr", args: [namehash(name), hederaTestnetCoinType] }),
+    ], receipt.blockNumber),
+  ]);
+  if (tx.hash.toLowerCase() !== receipt.transactionHash.toLowerCase() || !tx.to || !isAddressEqual(tx.from, wallet.account.address) || !isAddressEqual(tx.to, resolver) ||
+      tx.input !== data || tx.blockHash !== receipt.blockHash || !isAddressEqual(resolved.resolver, resolver) || resolved.results.length !== 4 ||
+      !isAddressEqual(decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(name)], data: resolved.results[1] }), wallet.account.address) ||
+      decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(name), hederaTestnetCoinType], data: resolved.results[2] }).toLowerCase() !== market.toLowerCase() ||
+      !decodeFunctionResult({ abi: profileAbi, functionName: "hasAddr", data: resolved.results[3] }) ||
+      decodeAbiParameters([{ type: "bytes" }], resolved.results[0])[0] !== toHex(notice)) {
+    throw new Error("The confirmed notice did not match the lender's transaction");
+  }
+  const canonical = await client.getBlock({ blockNumber: receipt.blockNumber });
+  if (canonical.hash !== receipt.blockHash) throw new Error("The notice receipt block is no longer canonical");
   return receipt;
 }
 

@@ -980,9 +980,16 @@ test("a replacement awaiting original-loan settlement keeps observations retryab
   await f.market.execute("agent", { type: "borrow", quote: f.quote });
   f.fail("repay");
   await assert.rejects(
-    f.market.execute("agent", { type: "refinance", loanId: 1n, repayAmount: 900010n, quote: f.quote }),
+    f.market.execute("agent", {
+      type: "refinance",
+      loanId: 1n,
+      repayAmount: 900010n,
+      quote: { ...f.quote, name: "beta.lenders.eth", lender: f.address("beta") },
+    }),
   );
   assert.equal(f.ctx.store.loans.agent.loanId, "1");
+  assert.equal(f.ctx.store.loans.agent.lenderName, f.quote.name);
+  assert.equal(f.ctx.store.loans.agent.opening?.lenderName, "beta.lenders.eth");
   assert.equal(f.loans.get(2n)?.state, 1);
   await assert.rejects(
     f.market.observe("agent", [f.offer], plan),
@@ -990,6 +997,7 @@ test("a replacement awaiting original-loan settlement keeps observations retryab
   );
   await f.market.execute("agent", { type: "wait" });
   assert.equal((await f.market.observe("agent", [f.offer], plan)).loan?.id, 2n);
+  assert.equal(f.ctx.store.loans.agent.lenderName, "beta.lenders.eth");
 });
 
 test("a restarted guardian wait reports only newly resolved approval or allowance receipts once", async () => {
@@ -1494,3 +1502,147 @@ for (const method of ["approveRequest", "approve"] as const)
         });
       },
     );
+
+test("a public position pins actual held bills and loan status, including guardian requests and terminal loans", async () => {
+  const { observePosition } = await import("./observation");
+  const f = await fixture();
+  const source = {
+    ledger: f.ledger,
+    market: marketAddress,
+    desk: f.ctx.desk,
+    accounts: f.ctx.store.accounts,
+    loan: (actor: Actor) => f.ctx.store.loans[actor],
+  };
+  let held = 5n;
+  const read = f.ledger.read;
+  f.ledger.read = async (to, abi, name, args, block, caller) => {
+    if (name === "getHeldAmountForByPartition") {
+      assert.equal(block, 99n);
+      assert.equal(to, bill);
+      assert.equal(args?.[1], f.address("agent"));
+      return held;
+    }
+    return read(to, abi, name, args, block, caller);
+  };
+  f.ctx.store.loans.agent.requestId = "7";
+  const pending = await observePosition(source, "agent", [f.offer], plan);
+  assert.equal(pending.requestId, "7");
+  assert.equal(pending.input.loan, null);
+  assert.equal(pending.heldBills, 5n);
+  f.ctx.store.loans.agent.requestId = null;
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.readonly();
+  held = 12n;
+  f.ctx.store.loans.agent.requestId = "8";
+  const refinance = await observePosition(source, "agent", [f.offer], plan);
+  assert.equal(refinance.status, "Open");
+  assert.equal(refinance.heldBills, 12n);
+  assert.notEqual(refinance.heldBills, refinance.input.loan?.collateral);
+  f.ctx.store.loans.agent.requestId = null;
+  held = 0n;
+  for (const [state, label] of [
+    [2, "Repaid"],
+    [3, "Liquidated"],
+  ] as const) {
+    f.loans.get(1n)!.state = state;
+    f.reads.length = 0;
+    const ended = await observePosition(source, "agent", [f.offer], plan);
+    assert.equal(ended.status, label);
+    assert.equal(ended.loanId, "1");
+    assert.equal(ended.heldBills, 0n);
+    assert.equal(ended.input.loan, null);
+    assert(f.reads.every(r => r.block === ended.block));
+    assert.equal(f.reads.filter(r => r.name === "getLoan").length, 1);
+  }
+});
+test("a request ID that changes during head selection is paired with a new head", async () => {
+  const { observeMarket } = await import("./observation");
+  const f = await fixture();
+  let heads = 0;
+  f.ledger.block = async () => {
+    heads++;
+    f.ctx.store.loans.agent.requestId = "3";
+    return { number: BigInt(heads), timestamp: 1000n };
+  };
+  const result = await observeMarket(
+    {
+      ledger: f.ledger,
+      market: marketAddress,
+      desk: f.ctx.desk,
+      accounts: f.ctx.store.accounts,
+      loan: who => f.ctx.store.loans[who],
+    },
+    "agent",
+    [],
+    plan,
+  );
+  assert.equal(result.requestId, "3");
+  assert.equal(result.block, 2n);
+  assert(f.reads.every(r => r.block === 2n));
+});
+
+test("a held loan cannot take a different ENS name's assessment, including its hypothetical announcement", async () => {
+  const { observePosition } = await import("./observation");
+  const { createDashboard } = await import("./public");
+  const { createPreviewGuard } = await import("./guard");
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  const alias = { ...f.offer, name: "alias.lenders.eth" };
+  const offers = [alias];
+  assert.equal((await f.market.observe("agent", offers, plan)).loan?.assessment.status, "parse-error");
+  const source = {
+    ledger: f.ledger,
+    market: marketAddress,
+    desk: f.ctx.desk,
+    accounts: f.ctx.store.accounts,
+    loan: (who: Actor) => f.ctx.store.loans[who],
+  };
+  let risk: string | undefined;
+  const app = createDashboard({
+    directory: async () => ({ offers, notices: { [alias.name]: "No changes" }, rejected: [], issues: [] }),
+    observe: async (actor, current) => {
+      const out = await observePosition(source, actor, current, plan);
+      risk = out.input.loan?.assessment.status;
+      return out;
+    },
+    history: async () => ({ topic: null, records: [] }),
+  });
+  f.readonly();
+  const count = f.commands.length;
+  await app.preview(alias.name, "Hypothetical calm notice", createPreviewGuard(), async () => assessment);
+  assert.equal(risk, "parse-error");
+  assert.equal(f.commands.length, count);
+  f.ctx.store.loans.agent.lenderName = null;
+  assert.equal((await f.market.observe("agent", [f.offer], plan)).loan?.assessment.status, "parse-error");
+});
+test("a CLI-confirmed payable and inflow during head acquisition select a coherent cash plan and block", async () => {
+  const { observePosition } = await import("./observation");
+  const f = await fixture();
+  const unpaid = {
+    ...plan,
+    payables: [{ id: "payroll", amount: 700n, dueAt: 1020n }],
+    nextInflow: { at: 1030n, amount: 800n },
+  };
+  let paid = false,
+    heads = 0;
+  f.ledger.block = async () => {
+    heads++;
+    paid = true;
+    return { number: BigInt(heads), timestamp: 1000n };
+  };
+  const result = await observePosition(
+    {
+      ledger: f.ledger,
+      market: marketAddress,
+      desk: f.ctx.desk,
+      accounts: f.ctx.store.accounts,
+      loan: who => f.ctx.store.loans[who],
+    },
+    "agent",
+    [],
+    () => (paid ? plan : unpaid),
+  );
+  assert.equal(result.block, 2n);
+  assert.deepEqual(result.input.payables, []);
+  assert.equal(result.input.nextInflow, null);
+});

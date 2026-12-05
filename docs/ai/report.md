@@ -520,3 +520,46 @@ implemented. The orchestrator owns review/commit and all live gates. This report
 preserves the handoff because shared memory is outside the writable workspace.
 Implementation used Codex with independent read-only SDK verification and code
 review; disclosure is confined to `docs/ai/`.
+
+## 2026-12-05 — Task 6: public desk and guarded operator controls
+
+Built the one-page treasury desk, public read-only state and hypothetical preview,
+and authenticated tick/announcement/guardian routes. Legacy signing routes share
+constant-time token checks and privacy boundaries. Preview has bounded streaming
+JSON, 2,000 characters, verified-client rate limits, atomic durable daily model
+quota, assessment caching and fresh policy observation. State reads create no
+signer or model call and reload CLI-published files. ENS announcements verify the
+local signed hash and canonical receipt-block identity and contents.
+
+The shared observer preserves terminal loan status, canonical lender identity,
+actual same-head held bills and cash-plan revision. UI shows exact bigint amounts,
+terms, each side's lender verdict, threshold/reserve evidence, positions and HCS
+receipt links. Token stays in masked component state. Only the approved old
+homepage mount and navigation links were removed; underlying starter routes,
+components and motion remain. Mobile footer controls enter normal flow to avoid
+covering forms; desktop behavior is retained.
+
+Final cold verdict APPROVE; findings and red-first corrections are recorded in
+reviews/task6-cold-review.md. Main gates: 211 web tests, no skips; web types,
+Next lint and explicit service lint; ENS types; isolated Forge 142 passed/one
+existing Hedera-only skip. Builder production Next 15.5.12 build passed; root
+served that build and verified 1440/375/320px, no horizontal overflow or browser
+errors, keyboard focus, reduced motion and dark mode. Synthetic browser fixtures
+were explicitly labeled and never installed into product data. Their alpha
+requires 12 bills plus the one-bill reserve; beta is selected with 10. Full beta
+preview shows 9,000.00 cash, 30 days, 10 bills and 4.8% annual interest. A late
+alpha preview is discarded after alpha disappears. Escaping, masked token,
+no local-storage token, exact large cash and unavailable pending state passed.
+
+ENS final candidate: 35 tests on local fork block 12275341, 56 local transactions,
+12,455,108 gas; Anvil PID 19464 exited. An earlier default-tip run lost its Anvil
+listener during seed nonce lookup before any scenario; cause unestablished,
+not hidden as a skip. The pinned-block exact-candidate retry passed.
+
+Unverified: real funded chain behavior, real model quality and production hosting.
+No real-network signing go, deployment, push or submission. Task 7 execution
+requires explicit Hedera/Sepolia testnet signing go, at least 100 test HBAR setup
+(estimated 200–300 for full demo), adequate Sepolia gas and privately configured
+model credit/key for Task 8. Offline build continues. The automatic approval
+review blocked targeted deletion of one empty OS-temp test directory with only
+"blocked by policy"; no bypass attempted. See review record for its basename.

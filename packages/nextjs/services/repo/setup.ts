@@ -41,7 +41,7 @@ import {
   ZERO_ADDRESS,
 } from "./constants";
 import { type Desk, type Entity, beginSetup, completeSetup, failSetup, logActivity, updateStep } from "./desk";
-import { decodeFailure, shortText } from "./errors";
+import { decodeFailure } from "./errors";
 import { USD8, makeIsin, toInt64 } from "./math";
 import { contractCallResult, contractEvmAddress, entityId } from "./mirror";
 import { read, sendTransaction, simulate, withTxLock } from "./rpc";
@@ -546,7 +546,7 @@ export async function runSetup(): Promise<void> {
     if (accountId) desk.borrower.accountId = accountId;
     completeSetup(desk);
   } catch (error) {
-    const message = error instanceof SetupFailure ? error.message : decodeFailure(error).message || shortText(error);
+    const message = error instanceof SetupFailure ? error.message : decodeFailure(error).message;
     console.error("[desk/setup]", message);
     failSetup(message);
   }

@@ -2,7 +2,7 @@
 // in `middleware.ts`; a route that signs must be a POST so that guard covers it.
 import { NextResponse } from "next/server";
 import { ActionRefused } from "./actions";
-import { shortText } from "./errors";
+import { decodeFailure } from "./errors";
 
 export async function jsonBody(request: Request): Promise<Record<string, unknown>> {
   try {
@@ -19,7 +19,7 @@ export async function respond(run: () => Promise<unknown>) {
   } catch (error) {
     if (error instanceof ActionRefused) return NextResponse.json({ error: error.message }, { status: error.status });
     // Never log the error object itself: a viem error carries the request body, which is a signed transaction.
-    const message = shortText(error);
+    const message = decodeFailure(error).message;
     console.error("[desk]", message);
     return NextResponse.json({ error: message }, { status: 500 });
   }

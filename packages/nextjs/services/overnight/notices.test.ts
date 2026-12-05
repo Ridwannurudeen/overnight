@@ -170,3 +170,46 @@ test("a failed durable cache write is not reported or retained as a cached asses
   assert.equal(result.marginCalls[0].effectiveAt, 2_180n);
   assert.equal(calls, 2);
 });
+
+test("a new web writer adopts the intervening CLI notice and preserves its original relative time", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "overnight-notice-handoff-")),
+    file = join(dir, "fixture.json");
+  t.after(() => {
+    for (const n of readdirSync(dir)) unlinkSync(join(dir, n));
+    rmdirSync(dir);
+  });
+  const web = createNoticeCache(async (_text, now) => assessed(now), file, "handoff");
+  await web.assess("A", 1000n);
+  execFileSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--eval",
+      `
+    const {createNoticeCache}=require("./services/overnight/notices");
+    createNoticeCache(async () => ({status:"assessed", confidenceBps:9000, avoid:false, reason:"Published by CLI", rateBps:null, marginCalls:[{thresholdBps:8000n,effectiveAt:2180n}]}),process.argv[1]).assess("B",2000n);
+  `,
+      file,
+    ],
+    { windowsHide: true },
+  );
+  const calls: string[] = [];
+  const next = createNoticeCache(
+    async (text, now) => {
+      calls.push(text);
+      return assessed(now);
+    },
+    file,
+    "handoff",
+  );
+  const b = await next.assess("B", 4000n);
+  assert.equal(b.reason, "Published by CLI");
+  assert(b.status === "assessed");
+  assert.equal(b.marginCalls[0].effectiveAt, 2180n);
+  await next.assess("C", 4000n);
+  assert.deepEqual(calls, ["C"]);
+  const { readNoticeAssessments } = await import("./notices");
+  const disk = readNoticeAssessments(file);
+  for (const name of ["A", "B", "C"]) assert.equal((await disk.assess(name, 9000n)).status, "assessed");
+});

@@ -53,25 +53,17 @@ export function decodeFailure(error: unknown): Decoded {
       };
     }
   }
-  const text = shortText(error);
+  const text = [...walk(error)].map(link => String(link.shortMessage ?? link.message ?? "")).join(" ");
   if (/revert/i.test(text))
     return { name: "Reverted", message: "The contract reverted without giving a reason.", reverted: true };
-  return { name: "Failed", message: relayText(error) ?? text, reverted: false };
-}
-
-/**
- * The relay's own words. viem titles every non-2xx "HTTP request failed." and files the reason under
- * `details`, so without this a relay hiccup and a real rejection read identically. `body` is never
- * touched: on a send it is the signed transaction.
- */
-function relayText(error: unknown): string | undefined {
-  for (const link of walk(error)) {
-    if (link.name !== "HttpRequestError") continue;
-    const detail = typeof link.details === "string" ? clean(link.details) : "";
-    const status = link.status ? `HTTP ${link.status}` : "an HTTP error";
-    return detail ? `The relay answered ${status}: ${detail}` : `The relay answered ${status}.`;
-  }
-  return undefined;
+  const status = [...walk(error)].find(
+    link => Number.isInteger(link.status) && link.status! >= 100 && link.status! <= 599,
+  )?.status;
+  return {
+    name: "Failed",
+    message: status ? "The relay returned HTTP " + status + "." : "The relay could not complete this request.",
+    reverted: false,
+  };
 }
 
 const ROLE_NAMES: Record<string, string> = {
@@ -134,28 +126,8 @@ function describe(name: string, args: readonly unknown[]): string {
     case "ResponseCodeInvalid":
       return `ResponseCodeInvalid: Hedera refused the call with ${RESPONSE_CODES[Number(first)] ?? `response code ${String(first)}`}.`;
     default:
-      return args.length > 0 ? `${name}(${args.map(arg => String(arg)).join(", ")})` : name;
+      return name === "Error" ? "The contract reverted." : name;
   }
-}
-
-/** A one-line description with the request body (and anything after it) removed. */
-export function shortText(error: unknown): string {
-  for (const link of walk(error)) {
-    const text = link.shortMessage ?? (error instanceof Error ? undefined : link.message);
-    if (text) return clean(text);
-  }
-  return clean(error instanceof Error ? ((error as Chained).shortMessage ?? error.message) : String(error));
-}
-
-function clean(text: string): string {
-  const cut = text.split(/Request Arguments:|Request body:|Raw Call Arguments:|Details:|Version:/i)[0];
-  return (
-    cut
-      .replace(/0x[0-9a-fA-F]{120,}/g, "0x…")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 300) || "The request failed."
-  );
 }
 
 /**

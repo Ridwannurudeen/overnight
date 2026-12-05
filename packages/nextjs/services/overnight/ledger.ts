@@ -3,9 +3,10 @@ import { overnightRepoArtifact } from "../repo/artifacts";
 import { type Operator, getOperator, getPublicClient } from "../repo/clients";
 import { GAS_CREATE_HOLD, PARTITION } from "../repo/constants";
 import { entityId } from "../repo/mirror";
-import { type SendOutcome, read, sendTransaction, withReadRetry, withTxLock } from "../repo/rpc";
+import { type SendOutcome, sendTransaction, withReadRetry, withTxLock } from "../repo/rpc";
 import { deployContract, execute } from "../repo/tx";
 import { overnightRepoAbi } from "./abi";
+import { readLedger } from "./observation";
 import { DEMO, type Role } from "./params";
 import { type Account, type MarketDesk, type Store, loadMarketDesk, loadStore, saveStore, updateStore } from "./store";
 import { type Abi, type Address, type Hex, isAddressEqual, keccak256, toFunctionSelector } from "viem";
@@ -49,13 +50,13 @@ export type Context = {
   ledger?: Ledger;
   persist?: (store: Store) => void;
 };
-export function loadContext(file?: string, deskFile?: string): Context {
+export function loadContext(file?: string, deskFile?: string, mode: "shared" | "handoff" = "shared"): Context {
   const result = getOperator();
   if (!result.ok) throw new Error(result.error);
   const desk = loadMarketDesk(deskFile);
   if (!isAddressEqual(desk.operator, result.operator.account.address))
     throw new Error("The configured operator does not own the gate desk.");
-  return { operator: result.operator, desk, store: loadStore(file) };
+  return { operator: result.operator, desk, store: loadStore(file, mode) };
 }
 export function roleAccount(ctx: Context, role: Role): Account {
   const account = ctx.store.accounts.find(a => a.role === role);
@@ -103,16 +104,7 @@ export function getLedger(ctx: Context): Ledger {
   const client = getPublicClient();
   return {
     guard: () => requireTestnetGo(),
-    block: async () => {
-      const block = await withReadRetry(() => client.getBlock({ blockTag: "latest" }));
-      return { number: block.number, timestamp: block.timestamp };
-    },
-    read: (to, abi, name, args = [], blockNumber, account) =>
-      blockNumber === undefined && account === undefined
-        ? read(to, abi, name, args)
-        : withReadRetry(() =>
-            client.readContract({ address: to, abi, functionName: name, args, blockNumber, account }),
-          ),
+    ...readLedger(),
     predictHold: async (borrower, bill, hold) => {
       const { result } = await withReadRetry(() =>
         client.simulateContract({
@@ -181,16 +173,7 @@ export function call(
 ): Command {
   return { kind: "call", signer, to, abi, functionName, args, gas };
 }
-export async function view<T>(
-  ledger: Ledger,
-  to: Address,
-  abi: Abi,
-  name: string,
-  args: readonly unknown[] = [],
-  blockNumber?: bigint,
-): Promise<T> {
-  return (await ledger.read(to, abi, name, args, blockNumber)) as T;
-}
+export { view } from "./observation";
 export function hashes(ctx: Context, prefix: string, state: "success" | "reverted" = "success"): Hex[] {
   return Object.entries(ctx.store.transactions)
     .filter(([id]) => id.startsWith(prefix + "/"))

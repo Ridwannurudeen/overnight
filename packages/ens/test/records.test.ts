@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { reader } from "../src/chain.js";
+import { profileAbi, publishNotice, reader, send, type Reader, type Writer } from "../src/chain.js";
+import { encodeAbiParameters, encodeFunctionResult, keccak256, toHex, type Address, type Hex } from "viem";
+import { resolverAbi, universalAbi } from "../src/abis.js";
+import { deployment } from "../src/deployment.js";
 import { decodeHederaAccount, encodeHederaAccount, keys, parseRecords, textRecords, type LenderRecords } from "../src/records.js";
 
 const records: LenderRecords = {
@@ -78,4 +81,61 @@ test("Hedera numeric IDs and EVM addresses are validated independently", () => {
   for (const id of ["0.0.0", "00.0.123", "0.0.-1", "4294967296.0.1", "0.18446744073709551616.1", "0.0.18446744073709551616"]) assert.throws(() => encodeHederaAccount(id));
   for (const native of ["0x", "0x12"] as const) assert.throws(() => parseRecords(textRecords(records), native, records.lendingContract));
   for (const contract of ["0x", "0x12", "0x0000000000000000000000000000000000000000"] as const) assert.throws(() => parseRecords(textRecords(records), encodeHederaAccount(records.hederaAccountId), contract));
+});
+
+test("a write confirms only its own broadcast hash with replacement checks disabled", async () => {
+  const bytes = "0x1234" as const, hash = keccak256(bytes);
+  const replacement = ("0x" + "b".repeat(64)) as Hex;
+  const target = "0x0000000000000000000000000000000000001234";
+  let mined = replacement, reported = hash;
+  let options: unknown, waits = 0;
+  const account = { type: "local", address: target, signTransaction: async () => bytes };
+  const wallet = { account, sendTransaction: async (input: {account?: typeof account}) => {
+    await (input.account ?? account).signTransaction();
+    return reported;
+  }} as unknown as Writer;
+  const client = {
+    call: async () => ({}),
+    waitForTransactionReceipt: async (args: unknown) => {
+      waits++;
+      options = args;
+      return { status: "success", transactionHash: mined };
+    },
+  } as unknown as Reader;
+  await assert.rejects(send(client, wallet, target, "0x1234"), /receipt/i);
+  mined = hash;
+  assert.equal((await send(client, wallet, target, "0x1234")).transactionHash, hash);
+  assert.deepEqual(options, { hash, checkReplacement: false });
+  reported = mined = replacement;
+  await assert.rejects(send(client, wallet, target, "0x1234"), /signed/i);
+  assert.equal(waits, 2);
+});
+
+test("an otherwise valid notice on an orphaned receipt block does not confirm canonical publication", async () => {
+  const bytes = "0x2345" as const, hash = keccak256(bytes), blockHash = keccak256("0xabcd"), other = keccak256("0xfefe");
+  const holder: Address = "0x0000000000000000000000000000000000000001", resolver: Address = "0x0000000000000000000000000000000000000002";
+  const market = records.lendingContract, notice = "Terms unchanged";
+  let input: Hex = "0x", proofRead = false, canonical = other;
+  const account = { type: "local", address: holder, signTransaction: async () => bytes };
+  const wallet = { account, sendTransaction: async (req: {account: typeof account; data: Hex}) => {input=req.data; await req.account.signTransaction(); return hash;} } as unknown as Writer;
+  const client = {
+    getChainId: async () => 11155111,
+    readContract: async ({functionName}: {functionName: string}) =>
+      functionName === "isENSv2" ? true : functionName === "ROOT_REGISTRY" ? deployment.rootRegistry : deployment.ethRegistry,
+    call: async ({to}: {to: Address}) => {
+      if(to !== deployment.universalResolver) return {};
+      proofRead = true;
+      const encoded = encodeFunctionResult({abi: resolverAbi, functionName:"multicall", result:[
+        encodeAbiParameters([{type:"bytes"}],[toHex(notice)]), encodeAbiParameters([{type:"address"}],[holder]),
+        encodeAbiParameters([{type:"bytes"}],[market]), encodeFunctionResult({abi:profileAbi,functionName:"hasAddr",result:true}),
+      ]});
+      return {data:encodeFunctionResult({abi:universalAbi,functionName:"resolve",result:[encoded,resolver]})};
+    },
+    waitForTransactionReceipt: async ()=>({status:"success",transactionHash:hash,blockHash,blockNumber:12n}),
+    getTransaction: async ()=>({hash,from:holder,to:resolver,input,blockHash}),
+    getBlock: async ({blockNumber}:{blockNumber:bigint}) => { assert(proofRead); assert.equal(blockNumber,12n); return {hash:canonical}; },
+  } as unknown as Reader;
+  await assert.rejects(publishNotice(client,wallet,"a.fixture.eth",resolver,market,notice),/canonical|block changed/i);
+  canonical=blockHash; proofRead=false;
+  assert.equal((await publishNotice(client,wallet,"a.fixture.eth",resolver,market,notice)).transactionHash,hash);
 });

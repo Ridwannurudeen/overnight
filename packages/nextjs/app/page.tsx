@@ -1,10 +1,12 @@
-import { Desk } from "./_desk/Desk";
+import { TreasuryDesk } from "./_overnight/TreasuryDesk";
+import type { Metadata } from "next";
+import { dashboard } from "~~/services/overnight/public-runtime";
 
-// The view is read on the server so the first paint is already the one asked for: `/` is the tour, `/?view=sandbox`
-// every control at once.
-const Home = async ({ searchParams }: { searchParams: Promise<{ view?: string }> }) => {
-  const { view } = await searchParams;
-  return <Desk view={view === "sandbox" ? "sandbox" : "tour"} />;
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = {
+  title: { absolute: "Overnight | Treasury desk" },
+  description: "Compare a treasury agent and a fixed-rule bot borrowing against Treasury bills on Hedera testnet.",
 };
-
-export default Home;
+export default async function Home() {
+  return <TreasuryDesk initial={await dashboard.state()} />;
+}

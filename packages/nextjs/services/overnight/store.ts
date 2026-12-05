@@ -21,7 +21,9 @@ const account = z.object({
     .regex(/^\d+\.\d+\.\d+$/)
     .nullable(),
 });
+const lenderName = z.string().min(1).max(512).nullable().default(null);
 const opening = z.object({
+  lenderName,
   id: z.string().min(1),
   lender: address,
   collateral: digits,
@@ -43,6 +45,7 @@ const adjustment = z.object({
   amount: digits,
 });
 const loan = z.object({
+  lenderName,
   holdId: digits.nullable(),
   requestId: digits.nullable(),
   loanId: digits.nullable(),
@@ -163,12 +166,38 @@ export function storePath(file: string) {
   return { path: canonical, identity };
 }
 
-export function loadStore(file = ".overnight.json"): Store {
+const publicLoan = loan.pick({ loanId: true, requestId: true, lenderName: true }).extend({
+  holdId: digits.nullable().default(null),
+  opening: opening.pick({ id: true, phase: true }).nullable().default(null),
+});
+const publicStore = storeSchema.pick({ market: true, parent: true, topicId: true }).extend({
+  accounts: z.array(account.pick({ role: true, address: true })),
+  loans: z.object({ agent: publicLoan, bot: publicLoan }),
+});
+export function readPublicStore(file = ".overnight.json") {
+  if (!existsSync(file)) return null;
+  const snapshot = publicStore.parse(JSON.parse(readPrivateFile(file)));
+  if (
+    new Set(snapshot.accounts.map(a => a.role)).size !== snapshot.accounts.length ||
+    new Set(snapshot.accounts.map(a => a.address.toLowerCase())).size !== snapshot.accounts.length
+  )
+    throw Error("Duplicate public account identity.");
+  return snapshot;
+}
+
+export function loadStore(file = ".overnight.json", mode: "shared" | "handoff" = "shared"): Store {
   const { path, identity } = storePath(file);
   const sharedStore = handles.byPath.get(identity);
-  if (sharedStore) return sharedStore;
+  if (sharedStore && mode === "shared") return sharedStore;
   let store: Store;
-  const newLoan = () => ({ holdId: null, requestId: null, loanId: null, opening: null, adjustment: null });
+  const newLoan = () => ({
+    lenderName: null,
+    holdId: null,
+    requestId: null,
+    loanId: null,
+    opening: null,
+    adjustment: null,
+  });
   if (!existsSync(path))
     store = {
       market: null,
