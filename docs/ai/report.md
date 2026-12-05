@@ -14,6 +14,17 @@ No real-network signing or model calls occurred. Live funding, real ATS behavior
 model extraction and owner signing approval remain unverified or pending.
 Plan correction: the takeover baseline is ac6c02a, newer than c4ff040.
 
+## 2026-12-05 — Task 1: assessment coverage
+
+Read assess.ts, assess.test.ts and the policy boundary. All requested cases already
+exist in the sixteen assessment tests: dated call, increased rate, irrelevant
+notice, injection risk flag, refusal before content, incomplete stop, non-JSON,
+strict schema errors and permissive-response non-escalation. No duplicate tests
+or production changes were added. Types/lint and 77 web tests passed; ENS types
+and all 14 fork tests passed (block 12274258). No external model was called.
+Injection detection and time extraction by a real model remain Task 8 checks;
+injected responses prove parsing and policy boundaries only. No plan deviation.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,
