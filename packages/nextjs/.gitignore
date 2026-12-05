@@ -35,3 +35,6 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# the gate script's saved desk (holds the demo borrower key)
+.desk.json
