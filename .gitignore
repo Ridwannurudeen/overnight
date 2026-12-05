@@ -26,3 +26,7 @@ dist
 
 # local forge run folders
 .forge-run/
+
+# agent tool scratch folders
+.playwright-mcp/
+.forge-*/
