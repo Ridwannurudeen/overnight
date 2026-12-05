@@ -1,5 +1,19 @@
 # Overnight build report
 
+## 2026-12-05 — Task 0: safe takeover
+
+Started from clean `ac6c02a`; inspected the last twelve commits and process inventory.
+No separate runner or repository writer was identified. Heavy gates ran serially.
+Node 24.22.3: web types and lint passed, web tests 77/77, ENS types passed,
+ENS tests 14/14 on local fork block 12274245 (40 local transactions; Anvil
+47804 stopped by teardown). Isolated Forge tests: 142 passed, zero failed,
+one existing Hedera-only setup skip. Production Next 15.5.12 build passed.
+No source changes were needed. Next loaded its environment internally as expected
+by the plan; no forbidden file was opened or printed by the assistant.
+No real-network signing or model calls occurred. Live funding, real ATS behavior,
+model extraction and owner signing approval remain unverified or pending.
+Plan correction: the takeover baseline is ac6c02a, newer than c4ff040.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,
