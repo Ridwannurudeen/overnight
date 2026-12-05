@@ -117,16 +117,32 @@ if [ "${1:-}" = check ]; then
   exit 0
 fi
 
+# A service outage (model at capacity, dropped stream) does not use up an attempt. The same Codex session is
+# resumed, so finished work and sent transactions are remembered, and every second retry uses the other model.
 codex_run() { # sandbox, name, prompt, attempts
-  local attempt
-  for attempt in $(seq 1 "$4"); do
-    codex exec -C "$ROOT" -c model_reasoning_effort="xhigh" -s "$1" \
+  local failures=0 outages=0 session="" model=gpt-6.1-sol prompt="$3" log="$LOGS/$2.log" where
+  : >"$log"
+  while :; do
+    if [ -n "$session" ]; then where=(resume "$session" -c sandbox_mode="$1"); else where=(-C "$ROOT" -s "$1"); fi
+    codex exec "${where[@]}" -m "$model" -c model_reasoning_effort="xhigh" \
       -c sandbox_workspace_write.network_access=true \
-      -o "$LOGS/$2.md" "$3" >"$LOGS/$2.log" 2>&1 </dev/null && return 0
-    echo "    $2 failed (attempt $attempt), see $LOGS/$2.log"
-    [ "$attempt" -lt "$4" ] && sleep 300
+      -o "$LOGS/$2.md" "$prompt" >"$log.last" 2>&1 </dev/null && { cat "$log.last" >>"$log"; return 0; }
+    cat "$log.last" >>"$log"
+    [ -n "$session" ] || session="$(grep -m1 -oE '^session id: [0-9a-f-]+' "$log.last" | awk '{print $3}')"
+    [ -n "$session" ] && prompt="The run was interrupted. Continue the same job from where it stopped. Check the working tree and the state files first, never repeat a transaction that already succeeded, and finish with the report the job asks for."
+    if tail -n 6 "$log.last" | grep -qiE '^ERROR:.*(at capacity|overloaded|stream disconnected|internal server error|service unavailable|bad gateway|too many requests|timed out|connection (reset|closed))'; then
+      outages=$((outages + 1))
+      [ "$outages" -le 30 ] || { echo "    $2: the service stayed unavailable, see $log"; return 1; }
+      if [ $((outages % 2)) -eq 0 ]; then model=gpt-6-sol; else model=gpt-6.1-sol; fi
+      echo "    $2: service busy ($outages), next try with $model $(date +%H:%M)"
+      sleep $((outages < 3 ? 60 : 300))
+    else
+      failures=$((failures + 1))
+      echo "    $2 failed (attempt $failures), see $log"
+      [ "$failures" -lt "$4" ] || return 1
+      sleep 300
+    fi
   done
-  return 1
 }
 
 blocked() { # task
