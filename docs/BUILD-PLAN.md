@@ -34,7 +34,7 @@ The [agreed brief](ai/plan-delta-final.md) is authoritative where it changes thi
 ## Global Constraints
 
 1. Start from scratch: copy no code from other projects on this machine. The starter kit (`hedera-dev/hedera-finance-templates`, `templates/collateral-mobility` at `4b4fe84`, MIT) is already imported and must be disclosed.
-2. **Testnet only. No signing, broadcasting, deploying, pushing, account creation or terms acceptance until the owner types an explicit go in your own chat.** At the time of writing the owner has said "Not yet". Funding an address is not a go. A go for testnet signing does not cover pushing, deploying or submitting.
+2. **Testnet only. No signing, broadcasting, deploying, pushing, account creation or terms acceptance until the owner types an explicit go in your own chat.** The scoped owner go is recorded below. Funding alone is not a go. That go does not cover pushing, deploying the web app or submitting.
 3. Never open, print or commit `.env`, `.env.local`, `.desk.json`, `.overnight.json` or any key. Scripts load them; you do not read them. Never pass a key on a command line.
 4. No AI attribution in code, comments or commit messages. AI use is disclosed in `docs/ai/`.
 5. Real code only: no stubs, TODOs or invented data shown as live. Never claim "first". Claim nothing that no test or transaction link proves.
@@ -351,10 +351,20 @@ Wording for film and README: the bot reads every structured record (rate, haircu
 
 ## Owner gate before live execution
 
-- Use the owner's configured Hedera testnet Portal account and matching ECDSA key. The brief cites 1,000 test HBAR from Portal docs, not a verified account balance. Setup admission remains at least 100 HBAR; the full demo budget is an estimate until measured. If `HEDERA_OPERATOR_ID` is already configured, use it and skip 6b. Never replace it with the Sepolia project address or edit the actual environment file.
+Owner go received on 5 Dec for Tasks 7–11 on Hedera testnet (296) and Sepolia
+(11155111), including demo funding, contract/second-feed deployment, loans/HCS,
+ENS names and roles/consent, and Hedera ERC-8004. The owner funded 500 test HBAR
+to project account `0.0.11751425`; only its operator-ID line was changed as
+explicitly requested. Task 6b is skipped. Scope GO=yes to each required command.
+This does not authorize mainnet, web hosting deployment, pushing or submission,
+or a second builder. The selected ENS parent is `overnight.eth`; hostname is
+`overnight.gudman.xyz`. The funded Task 7 gate passed; all transaction links,
+actual fees, hold measurements and timing limits are in [the report](ai/report.md).
+
+- Use the explicitly selected Hedera testnet account `0.0.11751425` and its matching ECDSA key. The funded gate verified the derived address and numeric ID. The owner authorized the operator-ID line update only; keep every other private configuration value untouched. Skip Task 6b. The earlier Portal-account option does not override this later instruction.
 - The project key stays the Sepolia signer. Budget about 0.06 Sepolia ETH at `0x4a1f5290801049822C7b03C512C5Fd7098D0025d`; derive/check the actual signer in the script without exposing its key.
 - The owner configures `ANTHROPIC_API_KEY` privately on an account with credit. The owner selected `overnight.gudman.xyz` for the live-demo runbook. That choice does not authorize deployment.
-- No signing is authorized by this brief, its quoted example go, funding, or an environment-file edit. Wait for the owner's explicit go in chat; set `OVERNIGHT_TESTNET_GO=yes` only on commands that need it. A future go must cover the updated testnet operations, including the second feed and any eligible resolver, consent, bulletin-key or ERC-8004 writes. Never use mainnet.
+- The explicit chat go above authorizes the listed testnet scope, including the second feed and eligible ENS/registry operations. A quoted example, funding or configuration edit never expands it. Set `OVERNIGHT_TESTNET_GO=yes` only on commands that need it. Never use mainnet.
 - A second ENS builder/worktree is not approved. Continue one writer and serial heavy gates; read-only reviews may run separately.
 
 ### HBAR budget
@@ -367,7 +377,11 @@ Skip when `HEDERA_OPERATOR_ID` is already set. Do not implement or execute this 
 
 ## Task 7 (B1): The gate, two hours maximum
 
-- [ ] Build the contracts from the child folder (`forge build --root .. --offline`, as in the Gates section, since `make` is missing), then `tools\bin\yarn.cmd workspace @sh/nextjs gate`. Expected last line: `gate passed in <n> s`. The desk is saved to `.desk.json`; never run full setup again to get more bills.
+Funded gate passed in 801 seconds with 27 successful transactions. Receipt links,
+charged fees and raw/held measurements are recorded. The existing v1 journal did
+not retain historical per-step timing; that measurement item remains unverified.
+
+- [x] Build the contracts from the child folder (`forge build --root .. --offline`, as in the Gates section, since `make` is missing), then `tools\bin\yarn.cmd workspace @sh/nextjs gate`. Expected last line: `gate passed in <n> s`. The desk is saved to `.desk.json`; never run full setup again to get more bills.
 - [ ] Record each transaction link, actual HBAR accounting, confirmation and Mirror latency per step, and pinned raw/held balances around each hold. No partial-execution probe. The committed offline gate stops if the measured accounting disagrees with the policy's free-bill semantics; correct and verify that calculation before continuing.
 - [ ] **Fallback, if still failing two hours after the first funded run:** keep the idea, drop the Asset Tokenization Studio hold, and write a plain token escrow market with the same interface. Take it without waiting and record why in the report.
 

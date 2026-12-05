@@ -870,3 +870,80 @@ push, live deployment or submission occurred. Actual execution requires the
 owner's explicit go, privately configured model credit and funded testnet accounts,
 then the completed funded Task7 gate. Next: Task9a code and its durable parent/Beta
 proof, then8b through genuine discovery; continue offline work while signing is gated.
+
+
+## 2026-12-05 — Task 7 funded Hedera gate
+
+The owner explicitly authorized Hedera testnet and Sepolia Tasks 7–11, including
+accounts, contracts, second feed, loans, HCS, ENS names/roles/consent and the
+Hedera ERC-8004 registry. Web deployment, pushing, submission and mainnet remain
+forbidden. Task 6b is skipped. At the owner's specific request, a small Node
+operation replaced only HEDERA_OPERATOR_ID with 0.0.11751425, checked exactly one
+line and verified the write internally. No environment contents or keys were
+printed. GO=yes was scoped only to the gate command, never saved to the file.
+
+Public Mirror confirmed that account maps to project address
+0x4a1f5290801049822c7b03c512c5fd7098d0025d and received 500 test HBAR. The unchanged
+committed gate/repo code ran with the protected journal. Task 9a's unfinished
+source and all other heavy processes on this lane were held during execution.
+
+**Funded gate passed in 801 seconds**, exit 0. All 27 signed transactions
+confirmed successfully. The first loan repaid, the second liquidated, and the
+healthy-loan NotLiquidatable check was simulation only with no transaction.
+ATS measurements establish the available-balance semantics required by the app:
+
+| Measurement | Block | balanceOf | Held bills |
+| --- | --- | --- | --- |
+| First pledge before | 43976994 | 10 | 0 |
+| First pledge after | 43977006 | 0 | 10 |
+| Second pledge before | 43977071 | 10 | 0 |
+| Second pledge after | 43977099 | 0 | 10 |
+
+Network charged fees total **63.12872723 HBAR** across all transaction payers. Submitted
+native value totals **45.01311215 HBAR**, including the 40-HBAR stablecoin-factory
+call and borrower funding. Submitted value is not the same as final spend.
+Each row retains the measured signer balance decrease separately; internal
+factory refunds remain unverified. Do not double-count borrower funding as a
+network fee. All charged-fee fields were available from Mirror.
+
+| Step and confirmed transaction | Status | Charged fee (HBAR) | Submitted value (HBAR) | Signer decrease (HBAR) | Note |
+| --- | --- | --- | --- | --- | --- |
+| [setup/deployBond](https://hashscan.io/testnet/transaction/0x712243107b3fdb7d4fd054b08dc276fddf1a8ab0d3cb7db47a30524185b8f43a) | success | 13.26922675 | 0 | 13.26922675 |  |
+| [setup/deployStableCoin](https://hashscan.io/testnet/transaction/0xae223712e9e6e0b021eb6ac06ff3be13695d5212349ac0a8cc5d9bfde3821bb1) | success | 28.36503868 | 40 | 28.36503868 | internal refunds unverified |
+| [setup/deploy-feed](https://hashscan.io/testnet/transaction/0x3480c84cd22852e124aaad68398578175d10c73d745ba0ca10b98bbed7b2ea82) | success | 1.50814775 | 0 | 1.50814775 |  |
+| [setup/deploy-repo](https://hashscan.io/testnet/transaction/0x1d5f6eaa85dfcc5b06a17159b4f8be5d2cebba842ae6c72d899b9fa631601d7a) | success | 5.8000941 | 0 | 5.8000941 |  |
+| [setup/fund](https://hashscan.io/testnet/transaction/0x355df8ad5c675970affa51f26d81d03f0ba4aedccf7ba981404e63e385850190) | success | 1.12453175 | 5 | 6.12453175 |  |
+| [setup/allowlist-borrower](https://hashscan.io/testnet/transaction/0x3c641c825492461b8cdd21c0c94e048eea51668f8a0f568225831d61aeec0973) | success | 0.23482975 | 0 | 0.23482975 |  |
+| [setup/allowlist-lender](https://hashscan.io/testnet/transaction/0x170876bff82d4e3d567ace7581ef9aef112d2b57e8e3268e66ad1b703a3edebe) | success | 0.20319475 | 0 | 0.20319475 |  |
+| [setup/grantUnlimitedSupplierRole](https://hashscan.io/testnet/transaction/0xb5d516a37cd1c7e9c4cca3cf300cf33f597fc5591d5d11acb79bacb675407631) | success | 0.11143475 | 0 | 0.11143475 |  |
+| [setup/associate-borrower](https://hashscan.io/testnet/transaction/0x8c613fe7aec0bc17a3e179600f84d1f26bf9e0702fcef3df5744e43dbbb89ebb) | success | 1.3440028 | 0 | 1.3440028 |  |
+| [setup/associate-lender](https://hashscan.io/testnet/transaction/0x694bf117cb324445ff29b88f35d84b7b0886c722b3e91db4e479fd320e4f0eb9) | success | 1.3440028 | 0 | 1.3440028 |  |
+| [setup/issue](https://hashscan.io/testnet/transaction/0x80b5badd8de687754a992cfe3e94562537ad8100a59a584f6c26665359efdf86) | success | 0.8378946 | 0 | 0.8378946 |  |
+| [setup/mint](https://hashscan.io/testnet/transaction/0xf9f71727e979651324ec68228b1c117c7968bf9de79b59826f46de9fd0d17cdb) | success | 0.24908955 | 0 | 0.24908955 |  |
+| [setup/transfer](https://hashscan.io/testnet/transaction/0xf20e7797fdbf619875b2aeaa14d95f04e798f010b31d123834f7ee058bc59a70) | success | 0.0682058 | 0 | 0.0682058 |  |
+| [setup/setMaturityTimestamp](https://hashscan.io/testnet/transaction/0x263d975200f132790954e0a1bb590e62e69ae46d1db18df12b5403eea1ac185c) | success | 0.05581265 | 0 | 0.05581265 |  |
+| [restart-bill/setMaturityTimestamp](https://hashscan.io/testnet/transaction/0x18a9b209abaa5c289feae839a2a5bc17518139c8efe3a929fe185c1cb47a6a8f) | success | 0.05581265 | 0 | 0.05581265 |  |
+| [normal-rate/setDiscountRate](https://hashscan.io/testnet/transaction/0xedc74c648ffeb6178d84eb589a47eb4636481de67104d6bbaa4a95cdde97edf1) | success | 0.0505494 | 0 | 0.0505494 |  |
+| [first-pledge/createHoldByPartition](https://hashscan.io/testnet/transaction/0x2cdd1d1964783c1625e879ac3a0f77c0c4d8e5bdf89e8a55486ff8498112541f) | success | 0.74693565 | 0 | 0.74693565 |  |
+| [first-loan/approve](https://hashscan.io/testnet/transaction/0x0a79c8cecc420045ce2b9492c68fa365499bd65fa79af0109c150822315d1391) | success | 1.344987 | 0 | 1.344987 |  |
+| [first-loan/openLoan](https://hashscan.io/testnet/transaction/0xf5eb40307fda3f1cc63894311c4745269bae5ca11a163d63827667b1bb5d3bdd) | success | 0.6976498 | 0 | 0.6976498 |  |
+| [repay/approve](https://hashscan.io/testnet/transaction/0x94b6d4260d801bd4cf27cc9b550177e29955a0f1b95c17eff912e991e3eea213) | success | 1.344987 | 0 | 1.344987 |  |
+| [repay/repay](https://hashscan.io/testnet/transaction/0x5f269d8332143100fab69e3eebad4bfe54bd9a42bb7d79364d714e62cccf2ede) | success | 0.6459867 | 0 | 0.6459867 |  |
+| [second-pledge/createHoldByPartition/gas/0](https://hashscan.io/testnet/transaction/0xb5498014a9bf618eae19f8856430800d704aa1c50e983ed05ea206985c373af2) | success | 0.03885 | 0.01311215 | 0.05196215 |  |
+| [second-pledge/createHoldByPartition](https://hashscan.io/testnet/transaction/0x3ef6f6c808b3b3d5d6e102bda01ec2226a6c366dad26698de4ce8c5ae423c661) | success | 0.71530065 | 0 | 0.71530065 |  |
+| [second-loan/approve](https://hashscan.io/testnet/transaction/0xbd6d128c27a157de4b40c6deac343f9c25057d4c4cc6998f756f155e46bdebfd) | success | 1.3449648 | 0 | 1.3449648 |  |
+| [second-loan/openLoan](https://hashscan.io/testnet/transaction/0xe53a25047d33a492a2c75c1181a2d4e5828667c4045de4357bd52aefa52ae6ad) | success | 0.6976276 | 0 | 0.6976276 |  |
+| [rate-shock/setDiscountRate](https://hashscan.io/testnet/transaction/0x5a2bd502d000226f976f7c832b5a07876ba3901a16454433617c5d92ba709c84) | success | 0.0557294 | 0 | 0.0557294 |  |
+| [liquidation/liquidate](https://hashscan.io/testnet/transaction/0x6f4be7d2eac4daa4be3283b8c3c4deefb9480668f92ebb5f6399d2b9aa5e61db) | success | 0.8738401 | 0 | 0.8738401 |  |
+
+The gate's overall elapsed time is measured. Its v1 journal did not retain
+per-step send-to-confirm or first-Mirror-visibility times; those historical
+latencies are unavailable and are not inferred from transaction spacing. This
+is a remaining measurement limitation, not a claimed timing result.
+
+The live proof covers the starter ATS/BillRepo integration gate. It does not
+establish the multi-lender Overnight run, actual model calibration, public ENS
+names or HCS audit topic. No escrow fallback was needed. No web deployment,
+push or submission occurred. Preserve this deployment and its journals; do not
+repeat full setup for more bills. Continue the authorized plan after finishing
+and verifying the open registration changes.
