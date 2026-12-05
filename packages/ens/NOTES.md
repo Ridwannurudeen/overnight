@@ -59,7 +59,9 @@ ENSIP-26 defines unstructured context and protocol-tagged endpoint URLs; it does
 
 ## Ownership, permissions, and discovery
 
-The directory owner creates a UserRegistry and retains the parent and child registry entries. Each lender gets its own PermissionedResolver proxy, initialized with **only `0x11`** (`ROLE_SET_ADDRESS | ROLE_SET_TEXT`), with no admin, link, upgrade, registrar, or registry-pointer permissions. The lender's initial records are initialized atomically during proxy deployment.
+The directory owner creates a UserRegistry and retains the parent and child registry entries. Each new lender gets a separate PermissionedResolver proxy. Its root grant combines the address, text and data setters with their matching admin bits, `(0x1000011 << 128) | 0x1000011`. The initial records are written atomically during deployment. Before registering the child name, the directory checks that `roles(0, lender)` equals that exact grant. [Pinned resolver role definitions](https://github.com/ensdomains/contracts-v2/blob/07e55a056f5b6a9c90119f501bdd05714e67dddd/contracts/src/resolver/libraries/PermissionedResolverLib.sol)
+
+A lender can delegate a single text key by passing an encoded `setText(dnsName, "notice", "")` call and the second account to `grantSetterRoles(bytes,address)`. That grant is `0x10` on the hash of the UTF-8 key. The second key can publish notice text on this resolver. Changing rates, writing binary data under the same key, and delegating permissions require additional roles. The existing notice-publishing command still requires the main lender identity.
 
 The active [PermissionedResolver](https://github.com/ensdomains/contracts-v2/blob/07e55a056f5b6a9c90119f501bdd05714e67dddd/contracts/src/resolver/PermissionedResolver.sol) scopes EAC by record argument, not by DNS name. Consequently these resolvers must remain separate: a lender can store another DNS name in its own resolver, but that has no authority over that other name. The fork tests demonstrate this shadow write leaves the other lender's authoritative records unchanged. The directory owner remains trusted to admit/remove lenders and change registry pointers; this is not an immutable directory.
 
@@ -104,11 +106,13 @@ The original directory baseline used Node **24.22.3**, npm **11.19.1**, viem **2
 
 - Parent commit/reveal, child creation, and every record through the active Universal Resolver.
 - Own-record changes, endpoint removal, and a mined A-to-B transaction with `status: reverted`; B's terms stayed identical.
-- Denied role escalation, sibling creation, sibling resolver changes, and parent subregistry changes.
+- Denied escalation to the full root role bitmap, sibling creation, sibling resolver changes, and parent subregistry changes.
 - New lender discovery and rejection of missing, malformed, unresolved, unwired, removed, and expired names.
 - Duplicate registration-event handling, recreation with another account, and discovery after subregistry replacement.
 - Rejection of a missing Hedera contract record even when a generic EVM address fallback exists.
 - CLI quote, discovery, and isolation simulation against the explicit fork RPC.
+
+The E0 fork test checks post-initialization lender writes to text, address and binary data through the Universal Resolver at their receipt blocks. It also checks a delegated notice write, exact access-control errors for forbidden operations, and reciprocal isolation between two lender resolvers. The pinned implementation assigns bit 24 to data. A successful binary roundtrip on the deployed fork is the acceptance check.
 
 That baseline used **40 local transactions**. Initial mint, parent registration and two lender entries used **2,426,894 gas** over 10 transactions. The full run used **10,213,149 gas**. Current tests also cover the threshold, field and envelope limits, malformed UTF-8, changed block hashes, and registration recovery. Each passing fork run regenerates `.fork-evidence.json` with its block, local transaction hashes, runtime code hashes, gas and Anvil PID. These hashes belong to the stopped local fork. Test Hedera identifiers, contract addresses and example.com endpoint URLs are fixtures.
 

@@ -11,10 +11,11 @@ import { encodeHederaAccount, hederaAccountCoinType, hederaTestnetCoinType, keys
 
 export type Reader = PublicClient<Transport, typeof sepolia>;
 export type Writer = WalletClient<Transport, typeof sepolia, Account>;
-export const editRoles = 0x11n;
+export const editRoles = (0x1000011n << 128n) | 0x1000011n;
 export const allRoles = BigInt(`0x${"1".repeat(64)}`);
 export const profileAbi = parseAbi([
   "function text(bytes32 node, string key) view returns (string)",
+  "function data(bytes32 node, string key) view returns (bytes)",
   "function addr(bytes32 node) view returns (address)",
   "function addr(bytes32 node, uint256 coinType) view returns (bytes)",
   "function hasAddr(bytes32 node, uint256 coinType) view returns (bool)",
@@ -155,6 +156,8 @@ export async function createLender(client: Reader, wallet: Writer, parentInput: 
   if (state.status !== 0) throw new Error(`Lender name is already registered or reserved: ${name}`);
   if (!await client.readContract({ address: subregistry, abi: registryAbi, functionName: "hasRootRoles", args: [1n, wallet.account.address] })) throw new Error("Directory owner must create lender entries");
   const resolver = await deployProxy(client, wallet, deployment.resolverImplementation, encodeFunctionData({ abi: resolverAbi, functionName: "initialize", args: [[{ account: lender, roleBitmap: editRoles }], calls] }));
+  const granted = await client.readContract({ address: resolver, abi: resolverAbi, functionName: "roles", args: [0n, lender] });
+  if (granted !== editRoles) throw new Error("Initialized resolver permissions do not match the lender grant");
   const receipt = await send(client, wallet, subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: [label, wallet.account.address, zeroAddress, resolver, 0n, entry.state.expiry] }));
   return { name, resolver, transactionHash: receipt.transactionHash };
 }

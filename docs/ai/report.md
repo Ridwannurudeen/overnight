@@ -788,3 +788,29 @@ Unverified: real model extraction rates, selected ladder, latency, actual public
 names and all funded settlement. No signing go, push, deployment, submission or
 manual private-file inspection occurred. Next: mandatory E0 deployed-resolver
 permission proof, then 8a/9a/8b, continuing offline work while owner gates remain.
+
+## 2026-12-05 — E0 deployed resolver permissions
+
+The lender grant now includes address, text and binary data setters and their
+matching admin bits. Creation verifies the exact initialized root grant before
+registering the child. The ABI and binary read profile match pinned 07e55a0.
+The local deployed-resolver proof changes all three profiles after initialization,
+then reads through the authoritative Universal Resolver at each receipt block.
+A second key receives notice-text permission only; forbidden rate, binary,
+regrant and sibling operations check the exact access-control error arguments.
+Separate lender resolvers, reciprocal isolation, full-role escalation and registry
+pointer denials remain covered. Documentation corrects the old no-delegation claim.
+
+Independent frozen source review: PASS, no actionable defect. See
+prompts/e0-cold-review.md and reviews/e0-cold-review.md. Main process passed ENS
+check, **41/41 ENS tests**, zero failures/skips/cancellations, and cross-app types.
+The full suite took 273.55 seconds; its original fork deadline remains 300 seconds.
+Fork block **12276482**, **25 scenarios**, **62 local transactions**, **13966175 gas**.
+Anvil PID73376 was absent after teardown. The reviewed receipt-poll regression,
+failure diagnostics, mining sequence and evidence writer were preserved.
+
+This proves the pinned deployed resolver on a stopped local Sepolia fork, not
+real lender names or funded execution. No real-network signing, paid model call,
+push, deployment, submission or manual private-file inspection occurred.
+Next: Task8a calibration/feed/account code, then9a and8b. Actual execution still
+requires the owner's explicit testnet signing go and completed funded Task7 gate.

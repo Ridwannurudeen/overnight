@@ -11,18 +11,31 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import {
-  BaseError, createPublicClient, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
+  BaseError, ContractFunctionRevertedError, createPublicClient, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
   encodeFunctionData, encodeFunctionResult, ExecutionRevertedError, http, isAddressEqual, keccak256, padHex, parseEther, parseTransaction, toHex, TransactionNotFoundError, TransactionReceiptNotFoundError, zeroAddress, zeroHash, type Address, type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
-import { labelhash } from "viem/ens";
+import { labelhash, namehash } from "viem/ens";
 import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi, universalAbi } from "../src/abis.js";
-import { allRoles, createLender, dnsName, editRoles, proveIsolation, publishNotice, quoteParent, reader, registerParent, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
+import { addressQuery, allRoles, createLender, dnsName, editRoles, profileAbi, proveIsolation, publishNotice, quoteParent, reader, registerParent, resolveCalls, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
 import { deployment } from "../src/deployment.js";
 import { discoverLenders } from "../src/index.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
+
+test("lender root permissions grant only address, text and data and their matching admin bits", () => {
+  const families = (1n << 0n) | (1n << 4n) | (1n << 24n);
+  assert.equal(editRoles, families | (families << 128n));
+});
+
+test("resolver data profile uses a DNS name for writing and a node for reading binary data", () => {
+  const setter = encodeFunctionData({ abi: resolverAbi, functionName: "setData", args: [dnsName("alpha.eth"), "notice", "0x00ff"] });
+  const getter = encodeFunctionData({ abi: profileAbi, functionName: "data", args: [namehash("alpha.eth"), "notice"] });
+  assert.equal(setter.slice(0, 10), keccak256(toHex("setData(bytes,string,bytes)")).slice(0, 10));
+  assert.equal(getter.slice(0, 10), keccak256(toHex("data(bytes32,string)")).slice(0, 10));
+  assert.equal(decodeFunctionResult({ abi: profileAbi, functionName: "data", data: encodeAbiParameters([{ type: "bytes" }], ["0x00ff"]) }), "0x00ff");
+});
 
 test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolation", { timeout: 300000 }, async t => {
   const started = Date.now();
@@ -540,12 +553,91 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     probeHash = undefined;
   });
 
-  await scenario("lenders have edit roles only and cannot grant roles, change registry pointers, register siblings or change the parent", async () => {
-    assert.equal(await client.readContract({ address: a.resolver, abi: resolverAbi, functionName: "roles", args: [0n, lenderA.account.address] }), editRoles);
-    assert.equal(await client.readContract({ address: b.resolver, abi: resolverAbi, functionName: "roles", args: [0n, lenderA.account.address] }), 0n);
+  const noticeResource = BigInt(keccak256(toHex(keys.notice))), rateResource = BigInt(keccak256(toHex(keys.rateBps)));
+  function deniedBy(name: "EACUnauthorizedAccountRoles" | "EACCannotGrantRoles", resource: bigint, role: bigint, caller: Address) {
+    return (error: unknown) => {
+      const cause = error instanceof BaseError ? error.walk(e => e instanceof ContractFunctionRevertedError) : undefined;
+      if (!(cause instanceof ContractFunctionRevertedError) || cause.data?.errorName !== name) return false;
+      const args = cause.data.args;
+      return args?.[0] === resource && args[1] === role && typeof args[2] === "string" && args[2].toLowerCase() === caller.toLowerCase();
+    };
+  }
+  async function resolvedAt(entry: typeof a, queries: Hex[], block: bigint) {
+    const { resolver, results } = await resolveCalls(client, entry.name, queries, block);
+    assert(isAddressEqual(resolver, entry.resolver), "Expected this lender's authoritative resolver");
+    return results;
+  }
+
+  await scenario("an incorrect resolver grant stops child registration", async () => {
+    const label = "wrong-grant";
+    const query = encodeFunctionData({ abi: resolverAbi, functionName: "roles", args: [0n, lenderC.account.address] });
+    let changed = false;
+    await withRpcFixture((request, reply) => {
+      const call = request.params?.[0];
+      if (request.method !== "eth_call" || typeof call !== "object" || call.data !== query) return;
+      assert.equal(decodeFunctionResult({ abi: resolverAbi, functionName: "roles", data: reply.result as Hex }), editRoles);
+      reply.result = encodeFunctionResult({ abi: resolverAbi, functionName: "roles", result: editRoles | (1n << 28n) });
+      changed = true;
+    }, () => assert.rejects(createLender(client, owner, parent, label, lenderC.account.address, records), /resolver permissions/i));
+    assert(changed);
+    const state = await client.readContract({ address: directory.subregistry, abi: registryAbi, functionName: "getState", args: [BigInt(labelhash(label))] });
+    assert.equal(state.status, 0);
+  });
+
+  await scenario("post-initialization lender writes change authoritative text, address and binary data", async () => {
+    const node = namehash(a.name), dns = dnsName(a.name), coin = (1n << 31n) | BigInt(sepolia.id);
+    const textQuery = encodeFunctionData({ abi: profileAbi, functionName: "text", args: [node, keys.notice] });
+    const addrQuery = addressQuery(a.name, coin);
+    const dataQuery = encodeFunctionData({ abi: profileAbi, functionName: "data", args: [node, keys.notice] });
+    const before = await resolvedAt(a, [textQuery, addrQuery, dataQuery], await client.getBlockNumber());
+    const text = "Published by the lender after initialization", bytes = "0x00ff8001";
+    assert.notEqual(decodeFunctionResult({ abi: profileAbi, functionName: "text", data: before[0] }), text);
+    assert.notEqual(decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [node, coin], data: before[1] }).toLowerCase(), lenderC.account.address.toLowerCase());
+    assert.notEqual(decodeFunctionResult({ abi: profileAbi, functionName: "data", data: before[2] }), bytes);
+
+    const textReceipt = await send(client, lenderA, a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dns, keys.notice, text] }));
+    const addrReceipt = await send(client, lenderA, a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "setAddress", args: [dns, coin, lenderC.account.address] }));
+    const dataReceipt = await send(client, lenderA, a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "setData", args: [dns, keys.notice, bytes] }));
+    const [[gotText], [gotAddr], [gotData]] = await Promise.all([
+      resolvedAt(a, [textQuery], textReceipt.blockNumber), resolvedAt(a, [addrQuery], addrReceipt.blockNumber), resolvedAt(a, [dataQuery], dataReceipt.blockNumber),
+    ]);
+    assert.equal(decodeFunctionResult({ abi: profileAbi, functionName: "text", data: gotText }), text);
+    assert.equal(decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [node, coin], data: gotAddr }).toLowerCase(), lenderC.account.address.toLowerCase());
+    assert.equal(decodeFunctionResult({ abi: profileAbi, functionName: "data", data: gotData }), bytes);
+  });
+
+  await scenario("a delegated notice key can publish only notice text on its lender's resolver", async () => {
+    const delegate = lenderC.account.address, dns = dnsName(a.name);
+    const setter = encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dns, keys.notice, ""] });
+    const grant = await send(client, lenderA, a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "grantSetterRoles", args: [setter, delegate] }));
+    for (const [resource, expected] of [[0n, 0n], [noticeResource, 0x10n], [rateResource, 0n]] as const) {
+      assert.equal(await client.readContract({ address: a.resolver, abi: resolverAbi, functionName: "roles", args: [resource, delegate], blockNumber: grant.blockNumber }), expected);
+    }
+    const notice = "Second key notice";
+    const receipt = await send(client, lenderC, a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dns, keys.notice, notice] }));
+    const notices = await Promise.all([a, b].map(async entry => {
+      const query = encodeFunctionData({ abi: profileAbi, functionName: "text", args: [namehash(entry.name), keys.notice] });
+      const [reply] = await resolvedAt(entry, [query], receipt.blockNumber);
+      return decodeFunctionResult({ abi: profileAbi, functionName: "text", data: reply });
+    }));
+    assert.deepEqual(notices, [notice, records.notice]);
+    const own = { account: lenderC.account, address: a.resolver, abi: resolverAbi } as const;
+    await assert.rejects(client.simulateContract({ ...own, functionName: "setText", args: [dns, keys.rateBps, "1"] }), deniedBy("EACUnauthorizedAccountRoles", rateResource, 0x10n, delegate));
+    await assert.rejects(client.simulateContract({ ...own, functionName: "setData", args: [dns, keys.notice, "0x01"] }), deniedBy("EACUnauthorizedAccountRoles", noticeResource, 1n << 24n, delegate));
+    await assert.rejects(client.simulateContract({ ...own, functionName: "grantSetterRoles", args: [setter, lenderB.account.address] }), deniedBy("EACCannotGrantRoles", noticeResource, 0x10n, delegate));
+    await assert.rejects(client.simulateContract({ ...own, address: b.resolver, functionName: "setText", args: [dnsName(b.name), keys.notice, notice] }), deniedBy("EACUnauthorizedAccountRoles", noticeResource, 0x10n, delegate));
+  });
+
+  await scenario("lenders have separate resolver permissions and cannot grant all roles, change registry pointers, register siblings or change the parent", async () => {
+    assert(!isAddressEqual(a.resolver, b.resolver));
+    for (const [entry, own, other] of [[a, lenderA, lenderB], [b, lenderB, lenderA]] as const) {
+      assert.equal(await client.readContract({ address: entry.resolver, abi: resolverAbi, functionName: "roles", args: [0n, own.account.address] }), editRoles);
+      assert.equal(await client.readContract({ address: entry.resolver, abi: resolverAbi, functionName: "roles", args: [0n, other.account.address] }), 0n);
+    }
+    await assert.rejects(client.simulateContract({ account: lenderB.account, address: a.resolver, abi: resolverAbi, functionName: "setText", args: [dnsName(a.name), keys.notice, "Wrong lender"] }), deniedBy("EACUnauthorizedAccountRoles", noticeResource, 0x10n, lenderB.account.address));
+    await assert.rejects(client.simulateContract({ account: lenderA.account, address: a.resolver, abi: resolverAbi, functionName: "grantRootRoles", args: [allRoles, lenderA.account.address] }), deniedBy("EACCannotGrantRoles", 0n, allRoles, lenderA.account.address));
     const denied = (error: unknown) => error instanceof BaseError && error.walk(e => e instanceof ExecutionRevertedError) instanceof ExecutionRevertedError;
     for (const [to, data] of [
-      [a.resolver, encodeFunctionData({ abi: resolverAbi, functionName: "grantRootRoles", args: [allRoles, lenderA.account.address] })],
       [directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "setResolver", args: [BigInt(labelhash("beta")), a.resolver] })],
       [directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["intruder", lenderA.account.address, zeroAddress, a.resolver, 0n, 9999999999n] })],
       [deployment.ethRegistry, encodeFunctionData({ abi: registryAbi, functionName: "setSubregistry", args: [BigInt(labelhash(parent.split(".")[0])), zeroAddress] })],
