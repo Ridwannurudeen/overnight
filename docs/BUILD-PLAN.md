@@ -392,7 +392,7 @@ Deploy a separate `BillPriceFeed` for OvernightRepo, pinning its bytecode. Use `
 
 Deploy the market and prepare beta, agent and guardian. No lender data may be hardcoded into a live offer. No borrow before Task 9a creates and confirms beta's real ENS name.
 
-Offline entry: `tools\bin\yarn.cmd workspace @sh/nextjs prepare:overnight`.
+Guarded preparation entry: `tools\bin\yarn.cmd workspace @sh/nextjs prepare:overnight`.
 It requires command-scoped GO, chain 296 and the completed canonical Task 7 gate
 before loading credentials or calibrating. It checkpoints the ordered model
 reads, constructor inputs, exact receipts and selected accounts; it never borrows.
@@ -407,6 +407,8 @@ checks and review are in [the report](ai/report.md) and
 Borrow, confirm HCS evidence, transfer the real inflow and repay while preserving unpaid payroll. Print every confirmed link and status, resume without duplicate financial effects, and keep pending audit evidence blocking further action. Retain the original funded ATS incompatibility fallback only on actual evidence, never a missing credential or an unfunded local failure. Commit green code and put real links in the report only after execution.
 
 ## Task 9a: Parent and beta's name, before 8b
+
+Implemented guarded entry: `tools\bin\yarn.cmd workspace @sh/nextjs register:directory --parent overnight.eth --broadcast`, with command-scoped `OVERNIGHT_TESTNET_GO=yes`. The supported CLI verifies completed preparation under the canonical lease, then calls the ENS implementation in the same process. It checkpoints fee funding and both child calls, verifies historical raw records and current membership, and publishes the parent only after proof. Success and handled interruption report each phase, hash, current status and Sepolia link. Local verification does not establish a public registration; actual 8a must finish before actual 9a.
 
 - E0's deployed-resolver fork test must be green before any real name exists. Use one resolver per lender and assert `roles(root, lender)` after `create`.
 - Register the parent and create beta with its actual account, Hedera numeric ID, market, terms and `call-floor-bps`. Persist and verify the parent. No fabricated offer or local lender list replaces discovery.

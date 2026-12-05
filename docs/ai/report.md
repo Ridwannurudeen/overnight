@@ -972,3 +972,64 @@ The prior testnet signing scope remains active; mainnet remains prohibited.
 
 Verified this documentation change by rereading its diff and git diff --check.
 It changes no application source, and does not claim current task completion.
+
+
+## Task 9a code: guarded parent and Beta registration
+
+Implemented `register:directory --parent overnight.eth --broadcast`. The real
+Next CLI requires ambient testnet go and completed Task 8a under the canonical
+Task 7 lease. The ENS implementation runs in that same admitted process using
+the dedicated project Sepolia signer. The parent is saved only after historical
+creation evidence and current directory membership pass. No actual name was
+registered during these code checks; funded 8a must precede actual 9a.
+
+Parent funding quotes the current price and mints only the missing payment
+tokens. Recovery authenticates prior reveals before repeat funding. Both child
+call intents, original expiry, signed bytes, nonce and receipt block are durable.
+Historical proof checks raw floor text 9900, all other text/address records,
+parent ownership and pointers and exact lender roles. Current registration
+generation and membership are checked separately. Completed preparation is
+verified against an immutable clone without money or journal mutation. Public
+success/error output contains every phase, hash, verified status and Sepolia
+link; unknown hashes remain unconfirmed. No private checkpoint body is printed.
+
+Final independent static review approved all nine full SHA-256 source identities
+against baseline `349ca10`. The final freeze manifest SHA-256 is
+`972260ffc2ceaa6204ea5a035ec2e9ca253e3aafcd42fae2f292f703ca85a0a0`.
+[Review brief](prompts/task9a-cold-review.md) and
+[findings, corrections and source identities](reviews/task9a-cold-review.md)
+record the separate review and its limits.
+
+Root verification on the final frozen source: web types, Next lint and explicit
+CLI/preparation ESLint passed; all 290 web tests passed, no skips/cancellations,
+217921.4016 ms. ENS types passed and all 50 ENS tests passed, no skips or
+cancellations, 253113.2529 ms. The local Sepolia fork at block 12278342 passed
+26 scenarios across 62 local transactions using 13966211 gas. Its Anvil process
+35932 was confirmed stopped. These local hashes are not public-chain evidence.
+
+An isolated child-directory Forge build and test run used explicit Solidity
+0.8.35: 142 passed, with one existing Hedera-only skip. Both contract artifacts
+report 0.8.35+commit.47b9dedd and match the approved creation-bytecode pins. The
+fresh check folder was removed without recursive deletion. The production Next
+build passed. All nine source hashes still matched the reviewed manifest after
+those checks. No UI source changed; this does not claim a new visual acceptance.
+
+The first root web run also passed 290/290. The first full ENS run found a new
+fixture reading RPC parameters before excluding parameterless eth_chainId;
+the intended raw-floor check had not run. That run recorded 47 passes, one
+failure and two cancellations when the parent hit its unchanged 300-second
+limit. The method guard is corrected. Measured diagnostics identified Windows
+private-file and upstream-call costs. Reviewed child recovery now avoids
+redundant fresh/known-hash writes while retaining durable publication after
+admission immediately before any restored send. The existing parent recovery
+barrier and all proof checks remain. Child durability assertions precisely cover
+all sends and both restored attempts, including POSIX inode reuse behavior.
+The next full ENS run passed 50/50 in 247638.969 ms, then the final test-condition
+refinement was rerun successfully as recorded above. No deadline was raised or
+coverage skipped. Static review alone had not caught the fixture error; the full
+runtime gate did.
+
+Remaining live proof: real calibration, the dedicated feed and market/accounts,
+public parent/Beta registration and the ENS-discovered thin slice. The testnet
+go is active. No repeat of starter full setup is needed. No public push, VPS
+change or ETHGlobal submission occurred in this task.

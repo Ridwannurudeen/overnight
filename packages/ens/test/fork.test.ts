@@ -20,6 +20,7 @@ import { labelhash, namehash } from "viem/ens";
 import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi, universalAbi } from "../src/abis.js";
 import { addressQuery, allRoles, createLender, dnsName, editRoles, profileAbi, proveIsolation, publishNotice, quoteParent, reader, registerParent, resolveCalls, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
 import { deployment } from "../src/deployment.js";
+import { createBetaDirectory } from "../src/directory.js";
 import { discoverLenders } from "../src/index.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
@@ -269,7 +270,77 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   mark("setup/create alpha");
   const a = await createLender(client, owner, parent, "alpha", lenderA.account.address, records);
   mark("setup/create beta");
-  const b = await createLender(client, owner, parent, "beta", lenderB.account.address, { ...records, rateBps: 600 });
+  const betaFile = join(process.cwd(),".register-" + parent.slice(0,-4) + ".beta.json");
+  t.after(()=>{if(existsSync(betaFile)) unlinkSync(betaFile);});
+  const betaInput={parent,lender:lenderB.account.address,gateHash:zeroHash,completedBlock:"99",published:false,
+    records:{...records,rateBps:600,callFloorBps:9900,maxPrincipalCents:String(records.maxPrincipalCents)}};
+  const createBeta=()=>createBetaDirectory(client,owner,betaInput,betaFile,advanceCommitment);
+  const betaNonce=await client.getTransactionCount({address:owner.account.address});
+  const relay=owner.sendRawTransaction;
+  async function rejectBlankDirectoryHead() {
+    let latestReads=0, target:string|undefined;
+    const blocked=t.mock.method(owner,"sendRawTransaction",async()=>{throw Error("Unexpected send on an unverified directory head");});
+    try {
+      await withRpcFixture((request,reply)=>{
+        if(request.method!=="eth_getBlockByNumber" || !reply.result || typeof reply.result!=="object" || !("number" in reply.result) || !("hash" in reply.result)) return;
+        const tag=request.params[0];
+        // Parent replay verifies the first head. The second anchors Beta admission or its final membership proof.
+        if(tag==="latest" && ++latestReads===2) target=String(reply.result.number);
+        if(target && (tag==="latest" || tag===target)) reply.result.hash=null;
+      },async()=>{await assert.rejects(createBeta(),/mined block/);});
+    } finally {blocked.mock.restore();}
+    assert(target,"The Beta snapshot must be exercised");
+    assert.equal(blocked.mock.callCount(),0);
+  }
+  for(const step of ["factory","registry"] as const)for(const accepted of [false,true]){
+    const previousInode=accepted?statSync(betaFile,{bigint:true}).ino:undefined;
+    const interrupted=t.mock.method(owner,"sendRawTransaction",async(args:Parameters<typeof relay>[0])=>{
+      assert(existsSync(betaFile),"The child intent must be durable before broadcast");
+      if(previousInode!==undefined) assert.notEqual(statSync(betaFile,{bigint:true}).ino,previousInode,"A restored child intent must be republished before its send");
+      const destination=parseTransaction(args.serializedTransaction).to;
+      assert(destination && isAddressEqual(destination,step==="factory"?deployment.factory:directory.subregistry));
+      if(accepted) await relay(args);
+      throw Error("Synthetic Beta interruption");
+    });
+    try {await assert.rejects(createBeta(),/Synthetic Beta interruption/);}
+    finally {interrupted.mock.restore();}
+    if(step==="factory" && !accepted) {
+      await rejectBlankDirectoryHead();
+      const original=readPrivateFile(betaFile);
+      for(const changed of [
+        {notice:"A different calibrated notice."},
+        {hederaAccountId:"0.0.7654321"},
+        {lendingContract:lenderC.account.address},
+      ]) {
+        const different={...betaInput,records:{...betaInput.records,...changed}};
+        await assert.rejects(createBetaDirectory(client,owner,different,betaFile,advanceCommitment),/different inputs/);
+      }
+      assert(readPrivateFile(betaFile)===original,"A conflicting offer must preserve the original signed intent");
+      const fixture=JSON.parse(original);
+      fixture.registration.expiry=String(BigInt(fixture.registration.expiry)-1n);
+      writePrivateFile(betaFile,JSON.stringify(fixture));
+      try {await assert.rejects(createBeta(),/original expiry|call intent/);}
+      finally {writePrivateFile(betaFile,original);}
+      assert.equal(await client.getTransactionCount({address:owner.account.address}),betaNonce);
+    }
+  }
+  const b=await createBeta();
+  assert.equal(await client.getTransactionCount({address:owner.account.address}),betaNonce+2);
+  assert.deepEqual(await createBeta(),b);
+  await rejectBlankDirectoryHead();
+  assert.deepEqual(b.feeMints,[]);
+  assert.deepEqual(b.transactions.map(row=>row.phase),["subregistry","resolver","commit","approve","register","beta-resolver","beta-register"]);
+  assert(b.transactions.every(row=>row.status==="success"));
+  const savedBeta=readPrivateFile(betaFile);
+  for(const field of ["nonce","block"] as const) {
+    const fixture=JSON.parse(savedBeta);
+    if(field==="nonce") fixture.factory.nonce++;
+    else fixture.child.block.hash=zeroHash;
+    writePrivateFile(betaFile,JSON.stringify(fixture));
+    try {await assert.rejects(createBeta(),/receipt|transaction/);}
+    finally {writePrivateFile(betaFile,savedBeta);}
+  }
+  assert.equal(await client.getTransactionCount({address:owner.account.address}),betaNonce+2);
   const setupHead = await client.getBlockNumber();
 
   await scenario("official registrar commit/reveal and lender records resolve through the active Universal Resolver", async () => {
@@ -481,6 +552,26 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     finally { writePrivateFile(checkpoint, original); }
   });
 
+  await scenario("Beta creation proof requires explicit raw floor at its receipt even when latest resolves to 9900",async()=>{
+    const receipt=await client.getTransactionReceipt({hash:b.childHash});
+    let changed=0;
+    for(const floor of ["","9800"]) {
+      await withRpcFixture((req,reply)=>{
+        if(req.method!=="eth_call") return;
+        const call=req.params[0];
+        if(typeof call!=="object" || !isAddressEqual(call.to,deployment.universalResolver) ||
+          (req.params as unknown as unknown[])[1]!==toHex(receipt.blockNumber) || !call.data.includes(dnsName(b.name).slice(2))) return;
+        const [data,resolver]=decodeFunctionResult({abi:universalAbi,functionName:"resolve",data:reply.result as Hex});
+        const rows=[...decodeFunctionResult({abi:resolverAbi,functionName:"multicall",data})];
+        rows[4+Object.values(keys).indexOf(keys.callFloorBps)]=encodeAbiParameters([{type:"bytes"}],[toHex(floor)]);
+        reply.result=encodeFunctionResult({abi:universalAbi,functionName:"resolve",result:[encodeFunctionResult({abi:resolverAbi,functionName:"multicall",result:rows}),resolver]});
+        changed++;
+      },async()=>{await assert.rejects(createBeta(),/raw ENS/);});
+    }
+    assert.equal(changed,2);
+    assert.equal((await discoverLenders(parent,options)).lenders.find(row=>row.name===b.name)?.callFloorBps,9900);
+  });
+
   await scenario("each lender can update its own records and remove a draft endpoint", async () => {
     await setLenderRecords(client, lenderA, a.name, { ...records, rateBps: 425, notice: "Alpha updated", agentEndpoints: {} });
     const result = await discoverLenders(parent, options);
@@ -562,7 +653,7 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       return args?.[0] === resource && args[1] === role && typeof args[2] === "string" && args[2].toLowerCase() === caller.toLowerCase();
     };
   }
-  async function resolvedAt(entry: typeof a, queries: Hex[], block: bigint) {
+  async function resolvedAt(entry: Pick<typeof a, "name" | "resolver">, queries: Hex[], block: bigint) {
     const { resolver, results } = await resolveCalls(client, entry.name, queries, block);
     assert(isAddressEqual(resolver, entry.resolver), "Expected this lender's authoritative resolver");
     return results;
@@ -668,7 +759,12 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
 
   await scenario("expiry and repeated registration events cannot leave an accepted stale or duplicated lender", async () => {
     await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "unregister", args: [BigInt(labelhash("beta"))] }));
+    const afterRemoval=await client.getTransactionCount({address:owner.account.address});
+    await assert.rejects(createBeta(),/not registered|discovery|expired/);
+    assert.equal(await client.getTransactionCount({address:owner.account.address}),afterRemoval);
     await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["beta", owner.account.address, zeroAddress, b.resolver, 0n, 9999999999n] }));
+    await assert.rejects(createBeta(),/discovery/);
+    assert.equal(await client.getTransactionCount({address:owner.account.address}),afterRemoval+1);
     const now = (await client.getBlock()).timestamp;
     await fork.setNextBlockTimestamp({ timestamp: now + 1n });
     const registered = await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["expired", owner.account.address, zeroAddress, a.resolver, 0n, now + 2n] }));

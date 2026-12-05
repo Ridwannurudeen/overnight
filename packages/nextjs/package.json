@@ -10,6 +10,7 @@
     "gate": "node --env-file=.env.local --import tsx scripts/gate.ts",
     "lint": "next lint",
     "prepare:overnight": "node --import tsx scripts/prepare.ts",
+    "register:directory": "node --import tsx scripts/register-directory.ts",
     "serve": "next start",
     "start": "next dev",
     "test": "node --import tsx --test \"services/overnight/**/*.test.ts\""

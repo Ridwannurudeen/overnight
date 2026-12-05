@@ -33,7 +33,7 @@ export async function discoverLenders(parentInput: string, options: { rpcUrl?: s
   throw new Error("Discovery snapshot changed in three consecutive attempts");
 }
 
-async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint): Promise<DiscoveryResult> {
+export async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint): Promise<DiscoveryResult> {
   await verifyDeployment(client, blockNumber);
   const entry = await locate(client, parent, blockNumber);
   const registry = nonzeroAddress(await client.readContract({ address: entry.registry, abi: registryAbi, functionName: "getSubregistry", args: [entry.label], blockNumber }), "parent subregistry");

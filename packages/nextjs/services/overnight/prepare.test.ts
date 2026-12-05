@@ -39,13 +39,19 @@ test("the actual preparation launcher requires ambient go before configuration a
     if(process.env.PREP_FILE_MARKER)mark();globalThis.fetch=async()=>{mark();throw Error('Synthetic transport blocked');};
     const load=process.loadEnvFile;process.loadEnvFile=(...args)=>{mark();return load(...args);};`,
   );
-  const command = JSON.parse(readFileSync(resolve("package.json"), "utf8")).scripts["prepare:overnight"] as string;
-  const [binary, ...args] = command.split(" ");
-  assert.equal(binary, "node");
-  const entry = args.map(arg =>
-    arg === "tsx" ? pathToFileURL(require.resolve("tsx")).href : arg === "scripts/prepare.ts" ? resolve(arg) : arg,
-  );
-  for (const config of [false, true]) {
+  const scripts = JSON.parse(readFileSync(resolve("package.json"), "utf8")).scripts as Record<string, string>;
+  for (const [script, flags, go, config] of [
+    ["prepare:overnight", [], undefined, false],
+    ["prepare:overnight", [], undefined, true],
+    ["register:directory", ["--parent", "overnight.eth", "--broadcast"], undefined, true],
+    ["register:directory", ["--parent", "overnight.eth"], "yes", true],
+    ["register:directory", ["--broadcast"], "yes", true],
+  ] as const) {
+    const [binary, ...args] = scripts[script].split(" ");
+    assert.equal(binary, "node");
+    const entry = args.map(arg =>
+      arg === "tsx" ? pathToFileURL(require.resolve("tsx")).href : arg.startsWith("scripts/") ? resolve(arg) : arg,
+    );
     if (config) writeFileSync(join(dir, ".env.local"), "OVERNIGHT_TESTNET_GO=yes\nPREP_FILE_MARKER=synthetic\n");
     const env: NodeJS.ProcessEnv = {
       NODE_ENV: "test",
@@ -53,10 +59,11 @@ test("the actual preparation launcher requires ambient go before configuration a
       PATH: process.env.PATH,
       TEMP: process.env.TEMP,
       TMP: process.env.TMP,
+      OVERNIGHT_TESTNET_GO: go,
       PROBE_MARK: marker,
       TSX_TSCONFIG_PATH: resolve("tsconfig.json"),
     };
-    const child = spawnSync(process.execPath, ["--require", preload, ...entry], {
+    const child = spawnSync(process.execPath, ["--require", preload, ...entry, ...flags], {
       cwd: dir,
       env,
       windowsHide: true,
@@ -64,7 +71,12 @@ test("the actual preparation launcher requires ambient go before configuration a
       timeout: 15000,
     });
     assert.equal(child.status, 1);
-    assert.match(child.stderr, /requires OVERNIGHT_TESTNET_GO=yes/);
+    assert.match(
+      child.stderr,
+      script === "prepare:overnight"
+        ? /requires OVERNIGHT_TESTNET_GO=yes/
+        : /requires ambient OVERNIGHT_TESTNET_GO=yes, --broadcast and --parent/,
+    );
     assert.equal(existsSync(marker), false);
   }
 });
@@ -380,6 +392,107 @@ test("no-go, unfinished gate, mismatched desk and wrong Portal identity refuse b
   await assert.rejects(runPreparation(f.opts), /operator|Portal|Mirror/i);
   assert.equal(f.calls(), 0);
   assert.deepEqual(f.commands, []);
+});
+test("directory handoff inspects completed preparation under the same lease before any child operation", async t => {
+  const f = await deskFixture(t);
+  const { registerDirectory } = await import("../../scripts/register-directory");
+  const { acquireGateLease } = await import("./gate");
+  const parent = "verified-desk.eth";
+  let invocations = 0;
+  let report: readonly { phase: string; hash: string; status: string; link: string | null }[] = [];
+  const rows = [
+    { phase: "commit", hash: hash(14), status: "success" },
+    { phase: "register", hash: hash(15), status: "success" },
+    { phase: "beta-resolver", hash: hash(16), status: "success" },
+    { phase: "beta-register", hash: hash(17), status: "success" },
+  ] as const;
+  const run = () =>
+    registerDirectory(
+      parent,
+      true,
+      f.opts,
+      async (input, observe) => {
+        invocations++;
+        await assert.rejects(acquireGateLease(f.opts.gateFile), /occupied|unavailable/);
+        assert.equal(input.parent, parent);
+        assert.equal(input.records.callFloorBps, 9900);
+        assert.equal(input.records.notice, betaNotice);
+        assert.equal(input.records.lendingContract, f.ctx.store.market!.address);
+        assert.equal(input.lender, f.ctx.store.accounts.find(a => a.role === "beta")!.address);
+        assert.equal(f.ctx.store.parent, null);
+        observe?.(rows.map(row => ({ ...row })));
+        return {
+          parent,
+          name: "beta." + parent,
+          lender: input.lender,
+          market: input.records.lendingContract,
+          subregistry: addr(14),
+          resolver: addr(15),
+          parentHash: hash(15),
+          factoryHash: hash(16),
+          childHash: hash(17),
+          feeMints: [],
+          transactions: rows,
+        };
+      },
+      history => {
+        report = history;
+      },
+    );
+  await assert.rejects(
+    registerDirectory(parent, false, {
+      guard: async () => {
+        throw Error("Unexpected transport");
+      },
+    }),
+    /broadcast/,
+  );
+  await assert.rejects(
+    registerDirectory("", true, {
+      guard: async () => {
+        throw Error("Unexpected transport");
+      },
+    }),
+    /name|label/i,
+  );
+  await assert.rejects(run(), /complete.*preparation|8a/i);
+  assert.equal(f.calls(), 0);
+  assert.equal(f.writes(), 0);
+  assert.equal(invocations, 0);
+  await runPreparation(f.opts);
+  const before = f.commands.length;
+  const receipt = f.ledger.receipt,
+    writes = f.writes(),
+    original = JSON.stringify(f.ctx.store.transactions);
+  f.ledger.receipt = async h => ({ ...(await receipt(h)), status: "reverted" });
+  await assert.rejects(run());
+  assert.equal(f.writes(), writes);
+  assert.equal(JSON.stringify(f.ctx.store.transactions), original);
+  assert.equal(invocations, 0);
+  f.ledger.receipt = receipt;
+  const persist = f.ctx.persist!;
+  f.ctx.persist = s => {
+    if (s.parent) throw Error("lost publication");
+    persist(s);
+  };
+  await assert.rejects(run(), /lost publication/);
+  assert.equal(f.ctx.store.parent, null);
+  f.ctx.persist = persist;
+  await run();
+  assert.equal(f.ctx.store.parent, parent);
+  assert.equal(invocations, 2);
+  await assert.rejects(
+    registerDirectory("another.eth", true, f.opts, async () => {
+      throw Error("unexpected child");
+    }),
+    /different parent|another parent/,
+  );
+  assert.deepEqual(
+    report,
+    rows.map(row => ({ ...row, link: "https://sepolia.etherscan.io/tx/" + row.hash })),
+  );
+  assert.equal(f.calls(), 20);
+  assert.equal(f.commands.length, before);
 });
 test("a pending scenario with no active pointer blocks preparation before its first journal write", async t => {
   const f = await deskFixture(t);
