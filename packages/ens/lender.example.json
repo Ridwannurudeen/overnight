@@ -1,6 +1,7 @@
 {
   "rateBps": 450,
   "haircutBps": 2000,
+  "liquidationThresholdBps": 9900,
   "maxPrincipalCents": "10000000",
   "maxTermDays": 30,
   "repaymentPreference": "USDC on Hedera testnet",

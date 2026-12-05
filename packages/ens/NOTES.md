@@ -33,6 +33,7 @@ Registration uses the official [ETHRegistrar](https://github.com/ensdomains/cont
 | --- | --- | --- |
 | `rateBps` | Text `xyz.gudman.overnight.rate-bps` | Application convention over ENSIP-5 |
 | `haircutBps` | Text `xyz.gudman.overnight.haircut-bps` | Application convention over ENSIP-5 |
+| `liquidationThresholdBps` | Text `xyz.gudman.overnight.threshold-bps` | Application convention over ENSIP-5 |
 | `maxPrincipalCents` | Text `xyz.gudman.overnight.max-principal-cents` | Application convention over ENSIP-5 |
 | `maxTermDays` | Text `xyz.gudman.overnight.max-term-days` | Application convention over ENSIP-5 |
 | `repaymentPreference` | Text `xyz.gudman.overnight.repayment-preference` | Application convention over ENSIP-5 |
@@ -47,7 +48,9 @@ Sources: [ENSIP-1](https://docs.ens.domains/ensip/1/), [ENSIP-5](https://docs.en
 
 The Hedera numeric account uses 20 bytes: big-endian 4-byte shard, 8-byte realm, 8-byte account number. The lending contract's actual EVM address is supplied separately; it is not derived from the numeric account ID. The two standard address records avoid inventing Hedera text keys.
 
-All financial text integers must be canonical unsigned decimal strings. Rates must fit a safe JS integer; haircut is 0–10,000; term days and principal cents must be positive. Principal cents are returned as `bigint` to preserve exactness. Repayment preference is required lender-defined text. No APR, compounding rule, settlement currency, or repayment execution is inferred from it. Notice and context must be nonempty. Hedera IDs must fit the codec's integer widths; ETH and contract addresses must be nonzero, valid 20-byte addresses.
+All financial text integers must use canonical unsigned decimals of at most 30 digits. Rates must fit a safe JS integer. Haircuts span 0–10,000 basis points and the required liquidation threshold spans 1–10,000. Term days and principal cents must be positive. Principal cents are returned as `bigint`. Hedera IDs must fit the codec's integer widths. ETH and contract addresses must be nonzero, valid 20-byte addresses.
+
+The maximum UTF-8 lengths are 2,000 bytes for a notice, 1,000 for agent context, 200 for repayment preference, and 512 per endpoint. Notice, context, and repayment preference must contain non-whitespace text. The entire Universal Resolver return value, including its ABI envelope, is limited to 16,384 bytes before decoding. Each text field is decoded from ABI bytes with fatal UTF-8 validation. Oversized, missing, or malformed records reject the individual lender with a reason. The directory preserves the lender's text and quoted units.
 
 [ENSIP-31 (Draft)](https://docs.ens.domains/ensip/31/) was also reviewed: its binary `payment-preference` data record lists ERC-7930 asset/chain identifiers. It does not encode general loan repayment conditions. This package retains lender-defined repayment text; no repayment-token contract identifier was supplied or invented for a structured asset preference.
 
@@ -63,7 +66,13 @@ The active [PermissionedResolver](https://github.com/ensdomains/contracts-v2/blo
 
 Coverage is **every registered direct child of the current subregistry**, for directories deployed by this package's pinned factory. This does not enumerate wildcard names, arbitrary external registries, or descendants below each lender. Replacing the parent's subregistry changes the directory's membership. Discovery requires historical event access, but not historical account state; the public RPC's pruned `eth_getCode` history was encountered and that approach was removed.
 
-Fresh cryptographic deployment salts allow retries after partial setup and recreation with another lender account. An interrupted run can leave unreferenced proxies and unused commitments, costing additional gas. A completed registration is not repeated automatically. Keep the owner key separate from lender keys.
+Discovery captures the latest block number and hash, performs every scan and state read at that number, then reads the same block again. A changed or vanished block discards the entire result. Three changed snapshots fail discovery. Using the latest head keeps new announcements visible. An inconsistent RPC backend can still serve incorrect logs or state while returning the same hash at both checks.
+
+The reader disables CCIP Read. If the owner of a custom directory points an entry at a resolver that requests an offchain gateway, discovery rejects that entry while continuing to process the other lenders. Discovery uses only the configured Ethereum RPC.
+
+Parent registration saves a private, git-ignored `.register-<label>.json` in this package before its first broadcast. It contains the commitment secret, proxy salts and addresses, commitment, transaction hashes and any signed transaction awaiting confirmation. Keep this file private and rerun `register` for the same owner and parent after an interruption. If a pending hash is unknown and its nonce is available, the command rechecks availability and simulates the exact call against current state before resending the same signed bytes. An expired reveal is discarded. Registration can renew the commitment using the same proxies. An occupied nonce with an unknown hash stops the command. A completed registration returns its original hash after checking ownership, registry pointers, the successful receipt and the exact owner-to-registrar reveal. Lender creation still uses fresh proxy salts.
+
+The checkpoint is replaced atomically. Windows creates its temporary file with a protected current-user DACL, verifies it on the open handle, flushes the contents and requests a same-volume write-through move. POSIX uses mode `0600`, synchronizes the written file, renames it, then synchronizes its parent directory. Loading a checkpoint with wider permissions fails. [Windows file creation](https://learn.microsoft.com/en-us/dotnet/api/system.io.filestream.-ctor?view=netframework-4.8.1) · [Windows write-through move](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw) · [Linux fsync](https://man7.org/linux/man-pages/man2/fsync.2.html)
 
 ## Import and local verification
 
@@ -88,9 +97,9 @@ npm.cmd test
 
 `npm test` reads the current upstream block and starts `anvil` from `~/.foundry/bin` pinned to that block on a dynamically chosen loopback port, with chain ID 11155111, no printed dev accounts, and storage caching disabled. It generates ephemeral accounts in memory, funds them through `anvil_setBalance`, mints the official mock payment token locally, and advances fork time for commit/reveal. It stops its own Anvil child by PID in teardown. There is no public-network write transport in the tests.
 
-Optional test settings are `ANVIL_PATH`, `SEPOLIA_RPC_URL` (fork upstream), and `SEPOLIA_FORK_BLOCK` (explicit reproducible snapshot). The initial successful runs used block **12,273,458**. Publicnode subsequently rejected an archive lookup at that snapshot with `Archive requests require a personal token`, so the harness now defaults to a fresh block. Replaying an older evidence block requires an RPC that serves its historical state. The fork harness does not load `.env`; its read-only CLI subprocesses can load this package's `.env` if present, but inherit an empty signing key and use an explicit loopback RPC.
+Optional test settings are `ANVIL_PATH`, `SEPOLIA_RPC_URL` (fork upstream), and `SEPOLIA_FORK_BLOCK` (explicit reproducible snapshot). The initial successful runs used block **12,273,458**. Publicnode subsequently rejected an archive lookup at that snapshot with `Archive requests require a personal token`, so the harness now defaults to a fresh block. Replaying an older evidence block requires an RPC that serves its historical state. Read-only CLI subprocesses inherit an empty signing key. The crash test supplies its generated fork key to the registering subprocess and stops that process by PID during the commitment wait. Every subprocess receives the explicit loopback RPC.
 
-Verified with Node **24.22.3**, npm **11.19.1**, viem **2.58.10**, TypeScript **7.0.2**, and Anvil **1.7.1**. The final build and typecheck passed, and the automated suite passed **14 tests**, including 10 fork scenarios at Sepolia block **12,273,602**:
+The original directory baseline used Node **24.22.3**, npm **11.19.1**, viem **2.58.10**, TypeScript **7.0.2**, and Anvil **1.7.1**. Its build and typecheck passed, along with **14 tests**, including 10 fork scenarios at Sepolia block **12,273,602**.
 
 - Parent commit/reveal, child creation, and every record through the active Universal Resolver.
 - Own-record changes, endpoint removal, and a mined A-to-B transaction with `status: reverted`; B's terms stayed identical.
@@ -100,7 +109,7 @@ Verified with Node **24.22.3**, npm **11.19.1**, viem **2.58.10**, TypeScript **
 - Rejection of a missing Hedera contract record even when a generic EVM address fallback exists.
 - CLI quote, discovery, and isolation simulation against the explicit fork RPC.
 
-The passing run used **40 local transactions**. Initial mint + parent + two lender entries used **2,426,894 gas** (10 transactions); the complete test lifecycle used **10,213,149 gas**. Exact gas varies slightly with generated addresses. `.fork-evidence.json` is generated only when every fork scenario and the unauthorized-transaction proof succeeds; it records the fork block, local hashes, runtime code hashes, gas, and Anvil PID. These transaction hashes exist only on the stopped local fork, not a public explorer. Test Hedera identifiers/contract addresses and example.com endpoint URLs are fixtures, not claimed deployments.
+That baseline used **40 local transactions**. Initial mint, parent registration and two lender entries used **2,426,894 gas** over 10 transactions. The full run used **10,213,149 gas**. Current tests also cover the threshold, field and envelope limits, malformed UTF-8, changed block hashes, and registration recovery. Each passing fork run regenerates `.fork-evidence.json` with its block, local transaction hashes, runtime code hashes, gas and Anvil PID. These hashes belong to the stopped local fork. Test Hedera identifiers, contract addresses and example.com endpoint URLs are fixtures.
 
 ## Real Sepolia commands — prepared, not executed
 

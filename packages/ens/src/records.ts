@@ -1,12 +1,14 @@
 import { concat, getAddress, isAddress, size, toHex, type Address, type Hex } from "viem";
 import { normalize } from "viem/ens";
 
+export const recordPrefix = "xyz.gudman.overnight";
 export const keys = {
-  rateBps: "xyz.gudman.overnight.rate-bps",
-  haircutBps: "xyz.gudman.overnight.haircut-bps",
-  maxPrincipalCents: "xyz.gudman.overnight.max-principal-cents",
-  maxTermDays: "xyz.gudman.overnight.max-term-days",
-  repaymentPreference: "xyz.gudman.overnight.repayment-preference",
+  rateBps: `${recordPrefix}.rate-bps`,
+  haircutBps: `${recordPrefix}.haircut-bps`,
+  liquidationThresholdBps: `${recordPrefix}.threshold-bps`,
+  maxPrincipalCents: `${recordPrefix}.max-principal-cents`,
+  maxTermDays: `${recordPrefix}.max-term-days`,
+  repaymentPreference: `${recordPrefix}.repayment-preference`,
   notice: "notice",
   agentContext: "agent-context",
 } as const;
@@ -18,6 +20,7 @@ export const hederaTestnetCoinType = 2147483944n;
 export interface LenderRecords {
   rateBps: number;
   haircutBps: number;
+  liquidationThresholdBps: number;
   maxPrincipalCents: bigint;
   maxTermDays: number;
   repaymentPreference: string;
@@ -66,13 +69,14 @@ export function nonzeroAddress(value: string, field: string): Address {
 }
 
 export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, contractAddress: Hex): LenderRecords {
-  const required = (key: string): string => {
+  const required = (key: string, byteLimit: number): string => {
     const value = texts[key];
+    if (value !== undefined && Buffer.byteLength(value, "utf8") > byteLimit) throw new Error(`Text record exceeds ${byteLimit} bytes: ${key}`);
     if (!value?.trim()) throw new Error(`Missing required text record: ${key}`);
     return value;
   };
   const integer = (key: string): bigint => {
-    const value = required(key);
+    const value = required(key, 30);
     if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error(`Malformed unsigned integer: ${key}`);
     return BigInt(value);
   };
@@ -88,6 +92,7 @@ export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, 
     const key = `agent-endpoint[${protocol}]`;
     const value = texts[key];
     if (!value) continue;
+    if (Buffer.byteLength(value, "utf8") > 512) throw new Error(`Endpoint exceeds 512 bytes: ${key}`);
     let url: URL;
     try { url = new URL(value); } catch { throw new Error(`Malformed endpoint URL: ${key}`); }
     if (!["https:", "http:", "ipfs:"].includes(url.protocol) || !url.hostname) {
@@ -98,13 +103,14 @@ export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, 
   return {
     rateBps: safeInteger(keys.rateBps, 0n),
     haircutBps: safeInteger(keys.haircutBps, 0n, 10000n),
+    liquidationThresholdBps: safeInteger(keys.liquidationThresholdBps, 1n, 10000n),
     maxPrincipalCents,
     maxTermDays: safeInteger(keys.maxTermDays, 1n),
-    repaymentPreference: required(keys.repaymentPreference),
+    repaymentPreference: required(keys.repaymentPreference, 200),
     hederaAccountId: decodeHederaAccount(nativeAddress),
     lendingContract: nonzeroAddress(contractAddress, "Hedera testnet lending contract address record (coin type 2147483944)"),
-    notice: required(keys.notice),
-    agentContext: required(keys.agentContext),
+    notice: required(keys.notice, 2000),
+    agentContext: required(keys.agentContext, 1000),
     agentEndpoints,
   };
 }

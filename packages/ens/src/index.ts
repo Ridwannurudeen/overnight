@@ -1,11 +1,12 @@
-import { BaseError, decodeFunctionResult, encodeFunctionData, isAddressEqual } from "viem";
+import { BaseError, BlockNotFoundError, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hexToBytes, isAddressEqual } from "viem";
 import { namehash } from "viem/ens";
 import { factoryAbi, registryAbi } from "./abis.js";
 import { deployment, factoryDeploymentBlock } from "./deployment.js";
-import { addressQuery, locate, profileAbi, reader, resolveCalls, verifyDeployment } from "./chain.js";
+import { addressQuery, locate, profileAbi, reader, resolveCalls, verifyDeployment, type Reader } from "./chain.js";
 import { endpointProtocols, hederaAccountCoinType, hederaTestnetCoinType, keys, normalizedName, nonzeroAddress, parseRecords, type LenderTerms } from "./records.js";
 
 export type { LenderRecords, LenderTerms } from "./records.js";
+export { recordPrefix } from "./records.js";
 export interface DiscoveryResult {
   lenders: LenderTerms[];
   rejected: { name: string; reason: string }[];
@@ -14,7 +15,25 @@ export interface DiscoveryResult {
 export async function discoverLenders(parentInput: string, options: { rpcUrl?: string } = {}): Promise<DiscoveryResult> {
   const parent = normalizedName(parentInput);
   const client = reader(options.rpcUrl);
-  const blockNumber = await client.getBlockNumber();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const head = await client.getBlock({ blockTag: "latest" });
+    const scan = await discoverAtBlock(client, parent, head.number).then(
+      result => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    try {
+      if ((await client.getBlock({ blockNumber: head.number })).hash !== head.hash) continue;
+    } catch (error) {
+      if (error instanceof BlockNotFoundError) continue;
+      throw error;
+    }
+    if ("error" in scan) throw scan.error;
+    return scan.result;
+  }
+  throw new Error("Discovery snapshot changed in three consecutive attempts");
+}
+
+async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint): Promise<DiscoveryResult> {
   await verifyDeployment(client, blockNumber);
   const entry = await locate(client, parent, blockNumber);
   const registry = nonzeroAddress(await client.readContract({ address: entry.registry, abi: registryAbi, functionName: "getSubregistry", args: [entry.label], blockNumber }), "parent subregistry");
@@ -54,7 +73,12 @@ export async function discoverLenders(parentInput: string, options: { rpcUrl?: s
       const account = nonzeroAddress(decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(name)], data: resolved.results[0] }), "lender ETH address");
       const nativeAddress = decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(name), hederaAccountCoinType], data: resolved.results[1] });
       const contractAddress = decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(name), hederaTestnetCoinType], data: resolved.results[2] });
-      const texts = Object.fromEntries(textKeys.map((key, index) => [key, decodeFunctionResult({ abi: profileAbi, functionName: "text", data: resolved.results[index + 3] })]));
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      const texts = Object.fromEntries(textKeys.map((key, index) => {
+        const [bytes] = decodeAbiParameters([{ type: "bytes" }], resolved.results[index + 3]);
+        try { return [key, decoder.decode(hexToBytes(bytes))]; }
+        catch { throw new Error(`Invalid UTF-8 in text record: ${key}`); }
+      }));
       result.lenders.push({ name, account, resolver, ...parseRecords(texts, nativeAddress, contractAddress) });
     } catch (error) {
       result.rejected.push({ name, reason: error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error) });

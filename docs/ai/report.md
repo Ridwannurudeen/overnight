@@ -25,6 +25,43 @@ and all 14 fork tests passed (block 12274258). No external model was called.
 Injection detection and time extraction by a real model remain Task 8 checks;
 injected responses prove parsing and policy boundaries only. No plan deviation.
 
+## 2026-12-05 — Task 2: bounded and recoverable ENS directory
+
+Built the required threshold record and shared prefix; exact UTF-8 field and raw
+resolver-envelope bounds; fatal UTF-8 decoding; latest-block hash revalidation
+with three attempts; and checkpointed registration with replay from chain state.
+Tests first reproduced the original missing threshold, oversized text/envelope,
+invalid UTF-8, changed snapshot and interrupted-process failures.
+
+The cold review found five additional defects. All were fixed test first and
+independently re-reviewed: Windows owner-only ACLs before secret writes/reads;
+file and directory durability; stale unbroadcast reveal preflight; binding a
+completed receipt to the exact reveal; and disabling off-chain resolver fetches.
+The final recovery change durably republishes a restored intent before sending.
+Mutation tests caught both a gateway fetch and missing intent republication.
+Brief and findings: `prompts/task2-cold-review.md`,
+`reviews/task2-cold-review.md`, and `reviews/03-ens-review.md`.
+
+Main-agent final verification: web types/lint passed; web tests **77/77**; ENS
+types/build passed; ENS tests **31/31**, no skips, including 20 fork scenarios
+at block **12274428**, 53 local transactions, 12,297,695 gas. Anvil 38324 exited
+with suite teardown. Separately ran the compiled private-file tests under WSL
+Ubuntu, Node 24.16.0: **4/4 passed**. Windows used Node 24.22.3. Diff checks passed.
+No private checkpoint files remained after the tests.
+
+Plan corrections: ordinary mode 0600 is insufficient for Windows privacy, and
+temp-file flush plus rename alone does not establish POSIX directory durability.
+The prescribed fresh CLI reviewer could not execute commands, reporting
+`registered Core launch requires an installed app`; an independent fresh
+read-only review context supplied the review instead. Its final verdict was
+APPROVE, including the final one-line recovery publication fix.
+
+Unverified: physical power loss, inconsistent RPC backends despite matching block
+hashes, public Sepolia writes, and real Hedera behavior. Public read-only funding
+check: the project address held 0.05 Sepolia ETH; the Hedera testnet mirror
+returned 404. No real-network signing was authorized or performed. Model-key
+readiness was not inspected. Tasks 7–11 retain their owner gates.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,

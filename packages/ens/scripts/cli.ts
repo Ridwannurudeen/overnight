@@ -31,9 +31,9 @@ function recordsFile(): LenderRecords {
   const value: unknown = JSON.parse(readFileSync(required("records"), "utf8"));
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a lender records JSON object");
   const data = value as Record<string, unknown>;
-  for (const field of ["rateBps", "haircutBps", "maxTermDays"]) if (typeof data[field] !== "number") throw new Error(`${field} must be a JSON number`);
+  for (const field of ["rateBps", "haircutBps", "liquidationThresholdBps", "maxTermDays"]) if (typeof data[field] !== "number") throw new Error(`${field} must be a JSON number`);
   for (const field of ["repaymentPreference", "hederaAccountId", "lendingContract", "notice", "agentContext"]) if (typeof data[field] !== "string") throw new Error(`${field} must be a string`);
-  if (typeof data.maxPrincipalCents !== "string" || !/^[1-9]\d*$/.test(data.maxPrincipalCents)) throw new Error("maxPrincipalCents must be a positive decimal string");
+  if (typeof data.maxPrincipalCents !== "string" || !/^[1-9]\d{0,29}$/.test(data.maxPrincipalCents)) throw new Error("maxPrincipalCents must be a positive decimal string of at most 30 digits");
   if (data.agentEndpoints !== undefined) {
     if (!data.agentEndpoints || typeof data.agentEndpoints !== "object" || Array.isArray(data.agentEndpoints)) throw new Error("agentEndpoints must be an object");
     for (const [protocol, endpoint] of Object.entries(data.agentEndpoints)) {

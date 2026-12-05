@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import {
-  BaseError, createTestClient, createWalletClient,
-  encodeFunctionData, ExecutionRevertedError, http, isAddressEqual, keccak256, parseEther, zeroAddress,
+  BaseError, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
+  encodeFunctionData, encodeFunctionResult, ExecutionRevertedError, http, isAddressEqual, keccak256, padHex, parseEther, parseTransaction, toHex, TransactionNotFoundError, zeroAddress, zeroHash, type Address, type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { labelhash } from "viem/ens";
-import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi } from "../src/abis.js";
+import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi, universalAbi } from "../src/abis.js";
 import { allRoles, createLender, dnsName, editRoles, proveIsolation, quoteParent, reader, registerParent, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
 import { deployment } from "../src/deployment.js";
 import { discoverLenders } from "../src/index.js";
+import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
 
 test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolation", { timeout: 300000 }, async t => {
@@ -58,7 +59,8 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     }
   }
   assert.equal(await client.getBlockNumber(), forkBlock);
-  const accounts = Array.from({ length: 4 }, () => privateKeyToAccount(generatePrivateKey()));
+  const ownerKey = generatePrivateKey();
+  const accounts = [ownerKey, ...Array.from({ length: 3 }, () => generatePrivateKey())].map(key => privateKeyToAccount(key));
   const wallets: Writer[] = accounts.map(account => createWalletClient({ chain: sepolia, transport: http(rpcUrl), account }));
   const [owner, lenderA, lenderB, lenderC] = wallets;
   let scenarios = 0;
@@ -77,9 +79,11 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   };
   for (const account of accounts) await fork.setBalance({ address: account.address, value: parseEther("10") });
   const parent = `overnight-fork-${Date.now()}.eth`;
+  const checkpoint = `.register-${parent.slice(0, -4)}.json`;
+  t.after(() => { if (existsSync(checkpoint)) unlinkSync(checkpoint); });
   const options = { rpcUrl };
   const records: LenderRecords = {
-    rateBps: 450, haircutBps: 2000, maxPrincipalCents: 10000000n, maxTermDays: 30,
+    rateBps: 450, haircutBps: 2000, liquidationThresholdBps: 9900, maxPrincipalCents: 10000000n, maxTermDays: 30,
     repaymentPreference: "USDC on Hedera testnet", hederaAccountId: "0.0.123456",
     lendingContract: "0x0000000000000000000000000000000000001234",
     notice: "Fork fixture; Hedera deployment is not asserted", agentContext: "Treasury bill lender fork fixture",
@@ -104,10 +108,182 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     assert.deepEqual(result.rejected, []);
     assert.deepEqual(result.lenders.map(l => l.name), [a.name, b.name]);
     assert.equal(result.lenders[0].maxPrincipalCents, records.maxPrincipalCents);
+    assert.equal(result.lenders[0].liquidationThresholdBps, records.liquidationThresholdBps);
     assert.equal(result.lenders[0].hederaAccountId, records.hederaAccountId);
     assert.equal(result.lenders[0].lendingContract.toLowerCase(), records.lendingContract.toLowerCase());
     assert.deepEqual(result.lenders[0].agentEndpoints, records.agentEndpoints);
     assert.equal(result.lenders[1].rateBps, 600);
+  });
+
+  type RpcRequest = { method: string; params: [string | { to: Address; data: Hex }] };
+  type RpcReply = { id: number; jsonrpc: string; result?: unknown; error?: { code: number; message: string; data: Hex } };
+  async function withRpcFixture(change: (request: RpcRequest, reply: RpcReply) => void, check: () => Promise<void>) {
+    const original = globalThis.fetch;
+    let outside = 0;
+    const mock = t.mock.method(globalThis, "fetch", async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(url) !== new URL(rpcUrl).href) { outside++; throw new Error("Fixture refused a non-fork URL"); }
+      const response = await original(url, init);
+      if (!init || typeof init.body !== "string") return response;
+      const request: RpcRequest = JSON.parse(init.body);
+      const reply = await response.json() as RpcReply;
+      if ("result" in reply) change(request, reply);
+      return Response.json(reply, { status: response.status });
+    });
+    try { await check(); } finally { mock.mock.restore(); }
+    assert.equal(outside, 0, "Discovery must use only the configured RPC");
+  }
+  async function withAlphaReply(change: (reply: RpcReply) => void, check: () => Promise<void>) {
+    let changed = 0;
+    await withRpcFixture((req, reply) => {
+      const call = req.params?.[0];
+      if (req.method !== "eth_call" || typeof call !== "object" || !isAddressEqual(call.to, deployment.universalResolver)
+          || !call.data.includes(dnsName(a.name).slice(2))) return;
+      changed++;
+      change(reply);
+    }, check);
+    assert.equal(changed, 1, "The fixture must change exactly one lender's resolver reply");
+  }
+  function replaceNotice(raw: Hex, bytes: Hex): Hex {
+    const [data, resolver] = decodeFunctionResult({ abi: universalAbi, functionName: "resolve", data: raw });
+    const results = [...decodeFunctionResult({ abi: resolverAbi, functionName: "multicall", data })];
+    results[3 + Object.values(keys).indexOf(keys.notice)] = encodeAbiParameters([{ type: "bytes" }], [bytes]);
+    const multicall = encodeFunctionResult({ abi: resolverAbi, functionName: "multicall", result: results });
+    return encodeFunctionResult({ abi: universalAbi, functionName: "resolve", result: [multicall, resolver] });
+  }
+  for (const [title, change, reason] of [
+    ["oversized text rejects only that lender", (raw: Hex) => replaceNotice(raw, toHex("é".repeat(1001))), /notice/],
+    ["a 0xff byte in the notice rejects the lender", (raw: Hex) => replaceNotice(raw, "0xff"), /UTF-8/i],
+    ["a resolver reply over 16,384 bytes rejects only that lender", (raw: Hex) => padHex(raw, { size: 16385, dir: "right" }), /16384|16,384/],
+  ] as const) {
+    await scenario(title, () => withAlphaReply(reply => { reply.result = change(reply.result as Hex); }, async () => {
+      const result = await discoverLenders(parent, options);
+      assert.deepEqual(result.lenders.map(lender => lender.name), [b.name]);
+      assert.equal(result.rejected.length, 1);
+      assert.equal(result.rejected[0].name, a.name);
+      assert.match(result.rejected[0].reason, reason);
+    }));
+  }
+  await scenario("a resolver reply at the whole-response limit is accepted", () =>
+    withAlphaReply(reply => { reply.result = padHex(reply.result as Hex, { size: 16384, dir: "right" }); }, async () => {
+      assert.deepEqual((await discoverLenders(parent, options)).rejected, []);
+    }));
+
+  await scenario("an offchain-only resolver rejects that lender without a gateway fetch", () =>
+    withAlphaReply(reply => {
+      delete reply.result;
+      reply.error = { code: 3, message: "execution reverted", data: encodeErrorResult({ abi: universalAbi, errorName: "OffchainLookup", args: [deployment.universalResolver, ["https://offline-fixture.invalid"], "0x", "0x00000000", "0x"] }) };
+    }, async () => {
+      const result = await discoverLenders(parent, options);
+      assert.deepEqual(result.lenders.map(lender => lender.name), [b.name]);
+      assert.deepEqual(result.rejected.map(lender => lender.name), [a.name]);
+    }));
+
+  for (const mismatches of [1, 3]) {
+    await scenario(`discovery rechecks the block hash after every scan (${mismatches} changed hashes)`, async () => {
+      let heads = 0;
+      let checks = 0;
+      await withRpcFixture((req, reply) => {
+        if (req.method !== "eth_getBlockByNumber") return;
+        if (req.params[0] === "latest") { heads++; return; }
+        checks++;
+        if (checks <= mismatches) reply.result = { ...reply.result as object, hash: zeroHash };
+      }, async () => {
+        if (mismatches === 3) await assert.rejects(discoverLenders(parent, options), /snapshot|block hash/i);
+        else assert.deepEqual((await discoverLenders(parent, options)).lenders.map(lender => lender.name), [a.name, b.name]);
+      });
+      assert.equal(heads, Math.min(3, mismatches + 1));
+      assert.equal(checks, heads);
+    });
+  }
+
+  await scenario("register resumes after being stopped during the commitment wait", async () => {
+    const name = `overnight-resume-${Date.now()}.eth`;
+    const file = `.register-${name.slice(0, -4)}.json`;
+    t.after(() => { if (existsSync(file)) unlinkSync(file); });
+    const price = await quoteParent(client, name);
+    await send(client, owner, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "mint", args: [owner.account.address, price.total] }));
+    const nonce = () => client.getTransactionCount({ address: owner.account.address });
+    const before = await nonce();
+    const broadcast = owner.sendRawTransaction;
+    const stoppedBeforeSend = t.mock.method(owner, "sendRawTransaction", async () => {
+      assert(existsSync(file), "The checkpoint must precede the first broadcast");
+      throw new Error("Local interruption before first submission");
+    });
+    try {
+      await assert.rejects(registerParent(client, owner, name), /Local interruption before first submission/);
+    } finally { stoppedBeforeSend.mock.restore(); }
+    assert.equal(await nonce(), before);
+    const previousFile = statSync(file, { bigint: true }).ino;
+    const lostResponse = t.mock.method(owner, "sendRawTransaction", async (args: Parameters<typeof broadcast>[0]) => {
+      assert(existsSync(file), "The checkpoint must precede the first broadcast");
+      assert.notEqual(statSync(file, { bigint: true }).ino, previousFile, "Restored pending intent must be durably republished before its first send");
+      await broadcast(args);
+      throw new Error("Local fork dropped the response");
+    });
+    try {
+      await assert.rejects(registerParent(client, owner, name, async () => assert.fail("Unexpected commitment wait")), /Local fork dropped the response/);
+    } finally { lostResponse.mock.restore(); }
+    assert.equal(await nonce(), before + 1);
+    const command = spawn(process.execPath, ["--import", "tsx", "scripts/cli.ts", "register", "--parent", name, "--rpc", rpcUrl, "--broadcast"], {
+      env: { ...process.env, SEPOLIA_PRIVATE_KEY: ownerKey }, stdio: "ignore", windowsHide: true,
+    });
+    const stopped = once(command, "exit");
+    try {
+      const deadline = Date.now() + 45000;
+      while (await nonce() < before + 3) {
+        assert.equal(command.exitCode, null, "Registration exited before the commitment was mined");
+        assert(Date.now() < deadline, "Registration did not reach the commitment wait");
+        await setTimeout(100);
+      }
+    } finally {
+      if (command.exitCode === null && command.pid) command.kill();
+      await stopped;
+    }
+    assert(existsSync(file), "The checkpoint must survive the registering process");
+    const advance = async (seconds: number) => { await fork.increaseTime({ seconds }); await fork.mine({ blocks: 1 }); };
+    const resumed = await registerParent(client, owner, name, advance);
+    assert.equal(await nonce(), before + 5, "Only approval and reveal were still needed");
+    assert.deepEqual(await registerParent(client, owner, name, advance), resumed);
+    assert.equal(await nonce(), before + 5, "A completed registration sends nothing");
+  });
+
+  await scenario("a stale unbroadcast reveal is discarded before renewing an expired commitment", async () => {
+    const name = `overnight-expired-${Date.now()}.eth`;
+    const file = `.register-${name.slice(0, -4)}.json`;
+    t.after(() => { if (existsSync(file)) unlinkSync(file); });
+    const price = await quoteParent(client, name);
+    await send(client, owner, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "mint", args: [owner.account.address, price.total] }));
+    const before = await client.getTransactionCount({ address: owner.account.address });
+    const advance = async (seconds: number) => { await fork.increaseTime({ seconds }); await fork.mine({ blocks: 1 }); };
+    const broadcast = owner.sendRawTransaction;
+    let stale: Hex | undefined;
+    const stopAtReveal = t.mock.method(owner, "sendRawTransaction", async (args: Parameters<typeof broadcast>[0]) => {
+      const tx = parseTransaction(args.serializedTransaction);
+      if (tx.to && isAddressEqual(tx.to, deployment.registrar) && tx.data && decodeFunctionData({ abi: registrarAbi, data: tx.data }).functionName === "register") {
+        stale = keccak256(args.serializedTransaction);
+        throw new Error("Local interruption before reveal");
+      }
+      return broadcast(args);
+    });
+    try { await assert.rejects(registerParent(client, owner, name, advance), /Local interruption before reveal/); }
+    finally { stopAtReveal.mock.restore(); }
+    assert(stale);
+    await advance(Number(price.maxAge + 1n));
+    await registerParent(client, owner, name, advance);
+    await assert.rejects(client.getTransaction({ hash: stale }), TransactionNotFoundError);
+    assert.equal(await client.getTransactionCount({ address: owner.account.address }), before + 6);
+  });
+
+  await scenario("a successful proxy transaction cannot serve as completed reveal evidence", async () => {
+    const original = readPrivateFile(checkpoint);
+    const fixture: { transactions: { step: string; hash: Hex }[] } = JSON.parse(original);
+    const proxy = fixture.transactions.find(tx => tx.step === "subregistry");
+    const reveal = fixture.transactions.find(tx => tx.step === "register");
+    assert(proxy && reveal);
+    reveal.hash = proxy.hash;
+    writePrivateFile(checkpoint, JSON.stringify(fixture));
+    try { await assert.rejects(registerParent(client, owner, parent), /reveal|receipt/i); }
+    finally { writePrivateFile(checkpoint, original); }
   });
 
   await scenario("each lender can update its own records and remove a draft endpoint", async () => {

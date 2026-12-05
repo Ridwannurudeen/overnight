@@ -6,3 +6,5 @@ dist/
 .npm-cache/
 .research/
 .fork-evidence.json
+.register-*.json
+.register-*.json.*

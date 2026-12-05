@@ -1,6 +1,6 @@
 import {
   BaseError, ContractFunctionRevertedError, createPublicClient, decodeFunctionResult, encodeFunctionData, http, isAddressEqual,
-  parseAbi, toHex, zeroAddress, zeroHash,
+  parseAbi, size, toHex, zeroAddress,
   type Account, type Address, type Hex, type PublicClient, type Transport, type WalletClient,
 } from "viem";
 import { labelhash, namehash, packetToBytes } from "viem/ens";
@@ -21,7 +21,7 @@ export const profileAbi = parseAbi([
 ]);
 
 export function reader(rpcUrl = process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com"): Reader {
-  return createPublicClient({ chain: sepolia, transport: http(rpcUrl), cacheTime: 0, pollingInterval: 250 });
+  return createPublicClient({ chain: sepolia, transport: http(rpcUrl), ccipRead: false, cacheTime: 0, pollingInterval: 250 });
 }
 
 export const dnsName = (name: string): Hex => toHex(packetToBytes(name));
@@ -69,12 +69,19 @@ async function deployProxy(client: Reader, wallet: Writer, implementation: Addre
   return address;
 }
 
-export async function quoteParent(client: Reader, input: string) {
-  await verifyDeployment(client);
+function parentName(input: string) {
   const name = normalizedName(input);
   if (name.split(".").length !== 2) throw new Error("Register a second-level .eth parent name");
+  return name;
+}
+
+export const registrationDuration = 31536000n;
+
+export async function quoteParent(client: Reader, input: string) {
+  await verifyDeployment(client);
+  const name = parentName(input);
   const label = name.split(".")[0];
-  const duration = 31536000n;
+  const duration = registrationDuration;
   const [base, premium] = await client.readContract({ address: deployment.registrar, abi: registrarAbi, functionName: "getRegisterPrice", args: [label, duration, deployment.paymentToken] });
   const [minAge, maxAge, decimals] = await Promise.all([
     client.readContract({ address: deployment.registrar, abi: registrarAbi, functionName: "MIN_COMMITMENT_AGE" }),
@@ -85,28 +92,10 @@ export async function quoteParent(client: Reader, input: string) {
 }
 
 export async function registerParent(client: Reader, wallet: Writer, input: string, waitForCommitment?: (seconds: number) => Promise<void>) {
-  const quote = await quoteParent(client, input);
-  const owner = wallet.account.address;
-  const balance = await client.readContract({ address: deployment.paymentToken, abi: tokenAbi, functionName: "balanceOf", args: [owner] });
-  if (balance < quote.total) throw new Error(`Need ${quote.total} raw units of Sepolia payment token ${deployment.paymentToken}; run quote and mint-test-token`);
-  const subregistry = await deployProxy(client, wallet, deployment.registryImplementation, encodeFunctionData({ abi: registryAbi, functionName: "initialize", args: [[{ account: owner, roleBitmap: allRoles }]] }));
-  const resolver = await deployProxy(client, wallet, deployment.resolverImplementation, encodeFunctionData({ abi: resolverAbi, functionName: "initialize", args: [[{ account: owner, roleBitmap: allRoles }], [encodeFunctionData({ abi: resolverAbi, functionName: "setAddress", args: [dnsName(quote.name), 60n, owner] })]] }));
-  const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
-  const commitment = await client.readContract({ address: deployment.registrar, abi: registrarAbi, functionName: "makeCommitment", args: [quote.label, owner, secret, subregistry, resolver, quote.duration, zeroHash] });
-  const committed = await send(client, wallet, deployment.registrar, encodeFunctionData({ abi: registrarAbi, functionName: "commit", args: [commitment] }));
-  const committedBlock = await client.getBlock({ blockNumber: committed.blockNumber });
-  const unlockAt = committedBlock.timestamp + quote.minAge;
-  for (;;) {
-    const now = (await client.getBlock()).timestamp;
-    if (now >= unlockAt) break;
-    const seconds = Number(unlockAt - now);
-    if (waitForCommitment) await waitForCommitment(seconds);
-    else await new Promise(resolve => setTimeout(resolve, Math.min(seconds, 10) * 1000));
-  }
-  const fresh = await quoteParent(client, quote.name);
-  await send(client, wallet, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "approve", args: [deployment.registrar, fresh.total] }));
-  const registered = await send(client, wallet, deployment.registrar, encodeFunctionData({ abi: registrarAbi, functionName: "register", args: [quote.label, owner, secret, subregistry, resolver, quote.duration, deployment.paymentToken, zeroHash] }));
-  return { name: quote.name, subregistry, resolver, transactionHash: registered.transactionHash };
+  await verifyDeployment(client);
+  const name = parentName(input);
+  const { resumeRegistration } = await import("./registration.js");
+  return resumeRegistration(client, wallet, name, waitForCommitment);
 }
 
 export function recordCalls(name: string, account: Address, records: LenderRecords): Hex[] {
@@ -148,7 +137,11 @@ export async function setLenderRecords(client: Reader, wallet: Writer, input: st
 }
 
 export async function resolveCalls(client: Reader, name: string, calls: readonly Hex[], blockNumber?: bigint) {
-  const [data, resolver] = await client.readContract({ address: deployment.universalResolver, abi: universalAbi, functionName: "resolve", args: [dnsName(name), encodeFunctionData({ abi: resolverAbi, functionName: "multicall", args: [calls] })], blockNumber });
+  const query = encodeFunctionData({ abi: resolverAbi, functionName: "multicall", args: [calls] });
+  const reply = await client.call({ to: deployment.universalResolver, data: encodeFunctionData({ abi: universalAbi, functionName: "resolve", args: [dnsName(name), query] }), blockNumber });
+  if (!reply.data) throw new Error("Empty resolver response");
+  if (size(reply.data) > 16384) throw new Error("Resolver response exceeds 16384 bytes");
+  const [data, resolver] = decodeFunctionResult({ abi: universalAbi, functionName: "resolve", data: reply.data });
   return { resolver, results: decodeFunctionResult({ abi: resolverAbi, functionName: "multicall", data }) };
 }
 
