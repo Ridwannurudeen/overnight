@@ -1,1 +1,2 @@
-PATH="$(git rev-parse --show-toplevel)/tools/bin:$PATH" yarn lint-staged --verbose
+root="$(git rev-parse --show-toplevel)"
+PATH="$(cygpath -u "$root" 2>/dev/null || echo "$root")/tools/bin:$PATH" yarn lint-staged --verbose

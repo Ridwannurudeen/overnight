@@ -30,3 +30,7 @@ dist
 # agent tool scratch folders
 .playwright-mcp/
 .forge-*/
+
+# demo state and registration checkpoints (they hold keys or secrets)
+.overnight*.json
+.register-*.json
