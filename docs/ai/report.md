@@ -191,3 +191,101 @@ and confirm that the old hold was released before treating its bills as free.
 No A2 or later work was performed. The orchestrator can review and commit these
 fixes; all owner gates remain with the owner/orchestrator. This entry preserves
 the session handoff because shared memory is outside the writable workspace.
+
+## 2026-12-05 — A2: reading announcements
+
+Completed only section 6, step A2. Added `assess.ts` and `assess.test.ts` under
+`packages/nextjs/services/overnight/`. Existing policy, bot, types, dependencies,
+ENS and contracts were not changed. No commit, push, deployment, signing,
+broadcast, account creation or live model call was performed.
+
+### Built
+
+- `assessAnnouncement(announcement, now, client?)` returns the existing
+  `Assessment` type. The production path reads `ANTHROPIC_API_KEY` from the server
+  environment only; tests inject a client. Empty/whitespace announcements, input
+  over 16,000 characters and negative timestamps fail before any client call.
+- The request uses `claude-opus-5-5`, `output_config.format` from a strict Zod
+  schema, `output_config.effort: "low"`, `fallbacks: "default"`, and beta
+  `server-side-fallback-2026-07-01`. It supplies no tools. Untrusted announcement
+  text is JSON-encoded in the user message, separate from the fixed system prompt.
+  The prompt treats instruction overrides, unclear timing and undated tightening
+  as risk. It requests annual rates and liquidation thresholds in basis points,
+  and dates as Unix seconds, resolving relative calendar times in UTC.
+- `stop_reason` is checked before content is read. Refusal returns `refused`;
+  incomplete or unknown stops, request errors and malformed output return
+  `parse-error`. Completed responses may contain thinking, redacted-thinking and
+  fallback metadata, but must contain exactly one assessment text payload.
+  External error details and private reasoning are not returned.
+- Local validation rejects extra authority fields, invalid numeric ranges and
+  malformed dates. Rates/thresholds become bigint only after validation; decimal
+  timestamp strings preserve precision. Limits are 32 margin calls, 1,000 reason
+  characters and 20 timestamp digits. The request has a 4,096-token output budget;
+  exhaustion fails closed. Low-confidence assessments retain their confidence
+  so the existing policy rejects them below 8,000 basis points.
+- Sixteen new offline tests cover dated margin calls, multiple thresholds, rate
+  changes, irrelevant text, injection attempts, refusal, incomplete stops,
+  malformed output, bounds, SDK errors and missing credentials. Assessor-to-policy
+  tests prove permissive model output cannot change verified rates, thresholds,
+  sizing, collateral reserves, ENS/chain checks, guardian limits or approval.
+  An offline fetch exercises serialization through the actual installed SDK.
+
+### Verified this session
+
+The baseline had 61 passing tests. Tests were added first and failed with
+`Error: Cannot find module './assess'` before implementation. After implementation,
+all 77 passed. Typecheck then found the test-only error
+`TS2378: A 'get' accessor must return a value.` The throwing content getter now
+explicitly returns `assert.fail`; tests and typecheck pass after that correction.
+
+| Final gate | Result |
+| --- | --- |
+| `tools/bin/yarn.cmd workspace @sh/nextjs test` | 77 passed, 0 failed, 0 skipped (16 A2, 61 existing) |
+| `tools/bin/yarn.cmd next:check-types` | Passed |
+| `tools/bin/yarn.cmd workspace @sh/nextjs exec eslint app pages components lib src services/overnight --no-error-on-unmatched-pattern --max-warnings 0` | Passed |
+| `tools/bin/yarn.cmd workspace @sh/nextjs exec prettier --check services/overnight/assess.ts services/overnight/assess.test.ts` | Passed |
+| `forge test --root .. --offline --summary`, from a new isolated child directory under `packages/foundry` | 142 passed, 0 failed, 1 existing Hedera-only setup skip |
+| Independent read-only A2 review | Approved, no actionable findings; independently reran all 77 tests successfully |
+
+The lint gate uses the existing ESLint configuration directly. The installed
+Next 15.5.12 `dist/cli/next-lint.js` loads Next configuration, whose
+`dist/server/config.js:1049` calls `loadEnvConfig`. Direct ESLint includes the
+usual Next directories plus the new service and avoids forbidden dotenv reads.
+Standard `next:lint` was not run. Forge used the isolation procedure documented
+in `packages/foundry/OVERNIGHT-REPO.md`, with a new child `foundry.toml` and
+`--root .. --offline`; the temporary directory was removed. No forbidden file
+was opened or printed. No process was left running by the test commands.
+
+Verified installed SDK **1.17.0** and Zod **4.6.7**, matching the lockfile.
+The SDK's `src/resources/beta/messages/messages.ts:125` defines non-streaming
+`beta.messages.create`; its public parameter type is
+`MessageCreateParamsNonStreaming` from `@anthropic-ai/sdk/resources/beta/messages`.
+`src/helpers/zod.ts:15` defines the single-argument `zodOutputFormat` helper.
+The injected interface accepts the real SDK client, and the offline fetch test
+checks the serialized beta header, fallback, effort, model and strict schema.
+
+Two SDK details affect the implementation: `.parse()` parses text before
+returning, so `.create()` is needed to honor the stop-first rule; successful
+responses can include non-text metadata. The SDK source and official
+[structured-output](https://platform.claude.com/docs/en/build-with-claude/structured-outputs),
+[fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback)
+and [effort](https://platform.claude.com/docs/en/build-with-claude/effort) guidance
+were checked. No change to the goal's decision design was required.
+
+### Unverified and handoff
+
+All announcement assessments in the tests are injected synthetic responses.
+They prove request construction, parsing, failure handling and the policy
+boundary; they do not prove live extraction quality, prompt-injection detection,
+calendar interpretation or server-side fallback routing. Live account/model
+access, latency and adequacy of the token budget remain unverified and require
+an orchestrator-run model call later. The system prompt is present in `assess.ts`
+for review; it is not a verified promise about model behavior.
+
+Checks used Node **24.22.3**, Yarn **3.2.3**, and Forge **1.7.1** at commit
+`4072e48705af9d93e3c0f6e29e93b5e9a40caed8`. The repository's required Node 22
+range remains unverified in this environment. A3 and later steps were not
+implemented. The orchestrator owns review/commit and all live gates. This report
+preserves the handoff because shared memory is outside the writable workspace.
+Implementation used Codex with independent read-only SDK verification and code
+review; disclosure is confined to `docs/ai/`.
