@@ -379,6 +379,15 @@ Deploy a separate `BillPriceFeed` for OvernightRepo, pinning its bytecode. Use `
 
 Deploy the market and prepare beta, agent and guardian. No lender data may be hardcoded into a live offer. No borrow before Task 9a creates and confirms beta's real ENS name.
 
+Offline entry: `tools\bin\yarn.cmd workspace @sh/nextjs prepare:overnight`.
+It requires command-scoped GO, chain 296 and the completed canonical Task 7 gate
+before loading credentials or calibrating. It checkpoints the ordered model
+reads, constructor inputs, exact receipts and selected accounts; it never borrows.
+The dedicated deployment bytecode is compiled with Solidity 0.8.35. The local
+checks and review are in [the report](ai/report.md) and
+[Task8a review](ai/reviews/task8a-cold-review.md). Real calibration and every
+funded effect remain owner-gated; L3 is still a candidate until that execution.
+
 ## Task 8b: Thin slice through the shared ENS directory
 
 **Entry:** `scripts/slice.ts`, after 9a. Borrow using the same `directory()` in `public-runtime.ts` as the web path. Both beta's offer and the signing lender's own-name acceptance terms come from that snapshot (first label `beta`). `lenderParams` may be imported only by `accounts.ts`, `fakeMarket.ts`, the ENS-create feeding script, and tests; add a grep test.

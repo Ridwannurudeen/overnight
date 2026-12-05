@@ -814,3 +814,59 @@ real lender names or funded execution. No real-network signing, paid model call,
 push, deployment, submission or manual private-file inspection occurred.
 Next: Task8a calibration/feed/account code, then9a and8b. Actual execution still
 requires the owner's explicit testnet signing go and completed funded Task7 gate.
+
+## 2026-12-05 — Task 8a offline calibration and preparation
+
+Built `scripts/prepare.ts` and `prepare:overnight`. The command requires ambient
+GO and actual chain296 before loading credentials, then holds the canonical
+Task7 lease. It requires the completed gate, exact published desk, compatible
+run/cache formats and the configured Portal operator's fresh Mirror identity.
+The Portal account is not forced to the separate Sepolia project address.
+
+Calibration makes sequential uncached reads through the actual assessment
+request. Each attempted Alpha ladder level and Beta text needs ten exact valid
+responses. It retains the selected template, exact Beta text, request/prompt/
+schema identities, validated provider wire, unique response IDs, actual served
+model/fallback attribution, latency and bounded failure evidence. Server fallback
+remains allowed and is never described as an Opus response. Unknown paid outcomes
+stop; saved rows must be an exact chronological prefix before another dispatch.
+
+The separate BillPriceFeed uses422bps,60 seconds per day and a fresh91-day initial
+maturity. Both creation bytecodes are pinned. Feed runtime verification checks
+the compiler's immutable words and remaining bytecode. Deployment binds the
+signed hash, constructor input, owner/address, canonical receipt block and
+historical getters, then rechecks blockHash/code after Mirror reads. One stored
+feed supplies deployment and both observers, which reject the starter feed.
+The stage prepares only Beta, agent and guardian and never borrows. Account
+signers/IDs, historical balances, terms, mandate, allowlist and associations
+must match. Required receipt histories and completion block are saved together;
+completed replay retains old checkpoints and performs no new charge or transfer.
+
+Independent final frozen verdict APPROVE; all17 source hashes matched. Findings
+and test-first corrections are recorded in prompts/task8a-cold-review.md and
+reviews/task8a-cold-review.md. They covered documented nullable SDK metadata,
+configuration loading before GO, incomplete receipts and upstream state, pending
+scenarios, missing permissions, starter-feed substitution, historical fixtures,
+calibration gaps/unused responses and half-saved completion. Root also found the
+final canonical-getter recheck. Builder final affected suites22/22, no skips;
+the three final regressions were red before their fixes. A valid two-read prefix
+resumes to exactly20 total calls. Tests use synthetic provider/ledger responses.
+
+Main process final gates: web types, Next lint and strict service/CLI ESLint;
+**289/289 serial web tests**, zero failures/skips/cancellations,207.80s; ENS check
+and **41/41 ENS tests**, zero skips/cancellations,253.01s. Fork12277905,
+25 scenarios,62 local transactions,13966151 gas; Anvil28316 was absent afterward.
+Isolated Forge build/tests with Solidity0.8.35 passed **142 tests** plus one
+existing Hedera-only skip. The temporary child was removed. Both compiled
+creation pins matched after rebuilding, and the production build passed.
+Node24.22.3, Yarn3.2.3, Forge1.7.1. The first frozen web gate also passed286/286,
+but review found three uncovered replay cases; final289 includes their fixes.
+UI source is unchanged; no new browser capture is claimed for this task.
+
+Unverified: real model extraction/selected ladder, paid-call latency, actual ATS
+funding and settlement, deployed getter results and historical RPC availability.
+L3 remains a candidate. No real-network signing go, manual private-file inspection,
+push, live deployment or submission occurred. Actual execution requires the
+owner's explicit go, privately configured model credit and funded testnet accounts,
+then the completed funded Task7 gate. Next: Task9a code and its durable parent/Beta
+proof, then8b through genuine discovery; continue offline work while signing is gated.

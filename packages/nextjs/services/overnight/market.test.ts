@@ -8,7 +8,17 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Abi, type Address, type Hex, encodeEventTopics, padHex, toHex, zeroAddress } from "viem";
+import {
+  type Abi,
+  type Address,
+  type Hex,
+  encodeDeployData,
+  encodeEventTopics,
+  keccak256,
+  padHex,
+  toHex,
+  zeroAddress,
+} from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 const addr = (n: number) => padHex(toHex(n), { size: 20 });
@@ -71,6 +81,7 @@ async function fixture() {
   }
   const address = (role: Role) => store.accounts.find(a => a.role === role)!.address;
   store.market = { address: marketAddress, contractId: "0.0.101" };
+  store.feed = { address: feed, contractId: "0.0.14" };
   const commands: Command[] = [];
   const reads: { name: string; block?: bigint }[] = [];
   const receipts = new Map<Hex, Receipt>();
@@ -94,6 +105,19 @@ async function fixture() {
     block: async () => ({ number: 99n, timestamp: now }),
     predictHold: async () => BigInt(holds.size + 1),
     entity: async () => "0.0.101",
+    deployment: async hash => {
+      const cmd = commands.at(Number(BigInt(hash)) - 1);
+      assert(cmd?.kind === "deploy");
+      const { deploymentArtifact } = await import("./ledger");
+      return {
+        from: operator.address,
+        address: marketAddress,
+        block: 99n,
+        blockHash: padHex("0x99", { size: 32 }),
+        code: "0x6000",
+        dataHash: keccak256(encodeDeployData({ ...deploymentArtifact(cmd.contract), args: cmd.args })),
+      };
+    },
     receipt: async id => {
       const receipt = receipts.get(id);
       if (!receipt) throw new Error("Receipt unavailable");
@@ -109,6 +133,14 @@ async function fixture() {
     ) => {
       reads.push({ name, block });
       switch (name) {
+        case "feed":
+          return feed;
+        case "bill":
+          return bill;
+        case "stablecoinProxy":
+          return addr(15);
+        case "cash":
+          return cash;
         case "isAssociated":
           return associated.has(String(caller));
         case "mandates":
@@ -303,7 +335,7 @@ async function fixture() {
       bill: { address: bill, contractId: "0.0.13" },
       token: { address: cash, contractId: "0.0.12" },
       stablecoin: { address: addr(15), contractId: "0.0.15" },
-      feed: { address: feed, contractId: "0.0.14" },
+      feed: { address: addr(44), contractId: "0.0.44" },
     },
     store,
     ledger,
@@ -874,6 +906,17 @@ test("a rejected standalone top-up leaves the actor able to repay on the next de
   assert.equal(f.loans.get(1n)!.state, 2);
 });
 
+test("an orphaned deployment getter block cannot publish the market entity", async () => {
+  const { deployMarket } = await import("./market");
+  const f = await fixture();
+  f.ctx.store.market = null;
+  let proofs = 0;
+  const original = f.ledger.deployment;
+  f.ledger.deployment = async id => ({ ...(await original(id)), blockHash: hash(++proofs) });
+  await assert.rejects(deployMarket(f.ctx), /canonical|changed|orphan/i);
+  assert.equal(f.ctx.store.market, null);
+  assert.equal(f.commands.filter(c => c.kind === "deploy").length, 1);
+});
 test("market deployment and selected accounts resume without duplicate funding, minting or issuance", async () => {
   const { ensureAccounts } = await import("./accounts");
   const { deployMarket } = await import("./market");
@@ -1700,12 +1743,30 @@ for (const method of ["approveRequest", "approve"] as const)
       },
     );
 
+test("a market rejects a mismatched Overnight feed before its price can enter an observation", async () => {
+  const f = await fixture();
+  f.ctx.store.feed = { address: addr(99), contractId: "0.0.99" };
+  const read = f.ctx.ledger!.read;
+  f.ctx.ledger!.read = async (...args) => (args[2] === "feed" ? feed : read(...args));
+  await assert.rejects(f.market.observe("agent", [f.offer], plan), /feed/i);
+  assert.equal(f.commands.length, 0);
+});
+test("matching starter feed pointers cannot supply an Overnight market observation", async () => {
+  const f = await fixture();
+  const starter = f.ctx.desk.feed;
+  f.ctx.store.feed = starter;
+  const read = f.ledger.read;
+  f.ledger.read = async (...args) => (args[2] === "feed" ? starter.address : read(...args));
+  await assert.rejects(f.market.observe("agent", [f.offer], plan), /feed/i);
+  assert.equal(f.commands.length, 0);
+});
 test("a public position pins actual held bills and loan status, including guardian requests and terminal loans", async () => {
   const { observePosition } = await import("./observation");
   const f = await fixture();
   const source = {
     ledger: f.ledger,
     market: marketAddress,
+    feed,
     desk: f.ctx.desk,
     accounts: f.ctx.store.accounts,
     loan: (actor: Actor) => f.ctx.store.loans[actor],
@@ -1765,6 +1826,7 @@ test("a request ID that changes during head selection is paired with a new head"
     {
       ledger: f.ledger,
       market: marketAddress,
+      feed,
       desk: f.ctx.desk,
       accounts: f.ctx.store.accounts,
       loan: who => f.ctx.store.loans[who],
@@ -1790,6 +1852,7 @@ test("a held loan cannot take a different ENS name's assessment, including its h
   const source = {
     ledger: f.ledger,
     market: marketAddress,
+    feed,
     desk: f.ctx.desk,
     accounts: f.ctx.store.accounts,
     loan: (who: Actor) => f.ctx.store.loans[who],
@@ -1831,6 +1894,7 @@ test("a CLI-confirmed payable and inflow during head acquisition select a cohere
     {
       ledger: f.ledger,
       market: marketAddress,
+      feed,
       desk: f.ctx.desk,
       accounts: f.ctx.store.accounts,
       loan: who => f.ctx.store.loans[who],

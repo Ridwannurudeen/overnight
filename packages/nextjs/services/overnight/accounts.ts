@@ -5,10 +5,55 @@ import { overnightRepoAbi } from "./abi";
 import { type Command, type Context, call, getLedger, put, roleAccount, transact } from "./ledger";
 import { DEMO, type Role, actors, lenderParams, lenders, roles } from "./params";
 import { once, saveStore, sequence } from "./store";
-import { parseAbi } from "viem";
+import { isAddressEqual } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
-const associationAbi = parseAbi(["function isAssociated() view returns (bool)"]);
+export async function verifyPreparedAccounts(ctx: Context, block: bigint) {
+  const ledger = getLedger(ctx),
+    market = ctx.store.market;
+  if (!market) throw Error("Missing prepared Overnight market.");
+  const [beta, agent, guardian] = (["beta", "agent", "guardian"] as const).map(role => roleAccount(ctx, role));
+  const ids = await Promise.all([beta, agent, guardian].map(a => ledger.entity("accounts", a.address)));
+  for (const [i, a] of [beta, agent, guardian].entries()) {
+    if (!a.accountId || ids[i] !== a.accountId || !isAddressEqual(a.address, privateKeyToAccount(a.key).address))
+      throw Error("Prepared account does not match its signer or Mirror identity.");
+  }
+  const [betaListed, agentListed, ...associated] = await Promise.all([
+    ...[beta, agent].map(a => ledger.read(ctx.desk.bill.address, billAbi, "isInControlList", [a.address], block)),
+    ...[beta, agent, guardian].map(a =>
+      ledger.read(ctx.desk.token.address, cashAbi, "isAssociated", [], block, a.address),
+    ),
+  ]);
+  if (betaListed !== true || agentListed !== true || associated.some(value => value !== true))
+    throw Error("Prepared bill control list or cash token association is incomplete at the recorded block.");
+  const [lenderCash, agentCash, agentBills, debt, terms, mandate, allowed] = await Promise.all([
+    ledger.read(ctx.desk.token.address, cashAbi, "balanceOf", [beta.address], block),
+    ledger.read(ctx.desk.token.address, cashAbi, "balanceOf", [agent.address], block),
+    ledger.read(ctx.desk.bill.address, billAbi, "balanceOf", [agent.address], block),
+    ledger.read(market.address, overnightRepoAbi, "outstandingPrincipal", [agent.address], block),
+    ledger.read(market.address, overnightRepoAbi, "lenderTerms", [beta.address], block),
+    ledger.read(market.address, overnightRepoAbi, "mandates", [agent.address], block),
+    ledger.read(market.address, overnightRepoAbi, "lenderAllowed", [agent.address, beta.address], block),
+  ]);
+  if (
+    lenderCash !== DEMO.lenderCash ||
+    agentCash !== DEMO.borrowerCash ||
+    agentBills !== DEMO.borrowerBills ||
+    debt !== 0n ||
+    !Array.isArray(terms) ||
+    terms[0] !== lenderParams.beta.chainHaircutBps ||
+    terms[1] !== lenderParams.beta.chainThresholdBps ||
+    terms[2] !== true ||
+    !Array.isArray(mandate) ||
+    !isAddressEqual(mandate[0], guardian.address) ||
+    mandate[1] !== DEMO.principalCap ||
+    mandate[2] !== DEMO.maxRateBps ||
+    mandate[3] !== DEMO.approvalAbove ||
+    allowed !== true
+  )
+    throw Error("The prepared account balances, lender terms or guardian mandate do not match the confirmed setup.");
+  return [beta, agent, guardian].map(a => ({ role: a.role, address: a.address, accountId: a.accountId! }));
+}
 
 export async function ensureAccounts(ctx: Context, selected: readonly Role[] = roles): Promise<void> {
   const ledger = getLedger(ctx);
@@ -45,14 +90,14 @@ export async function ensureAccounts(ctx: Context, selected: readonly Role[] = r
         });
       });
       await step(role + "/associate", async () => {
-        if (!(await ledger.read(ctx.desk.token.address, associationAbi, "isAssociated", [], undefined, address)))
+        if (!(await ledger.read(ctx.desk.token.address, cashAbi, "isAssociated", [], undefined, address)))
           await transact(
             ctx,
             ledger,
             "setup/" + role + "/associate",
             call(role, ctx.desk.token.address, cashAbi, "associate", [], GAS_ASSOCIATE),
           );
-        if (!(await ledger.read(ctx.desk.token.address, associationAbi, "isAssociated", [], undefined, address)))
+        if (!(await ledger.read(ctx.desk.token.address, cashAbi, "isAssociated", [], undefined, address)))
           throw new Error("Cash token association was not confirmed for " + role + ".");
       });
       if (role !== "guardian")

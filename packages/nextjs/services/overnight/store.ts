@@ -1,5 +1,6 @@
 import { readPrivateFile, writePrivateFile } from "../../../ens/src/private-file";
 import type { Entity } from "../repo/desk";
+import { calibrationSchema } from "./calibration";
 import { lenderDecisionSchema } from "./lender";
 import { actors, roles } from "./params";
 import { spawnSync } from "node:child_process";
@@ -56,6 +57,33 @@ const loan = z.object({
 });
 const storeSchema = z.object({
   market: entity.nullable(),
+  feed: entity.nullable().default(null),
+  preparation: z
+    .strictObject({
+      v: z.literal(1),
+      chain: z.literal(296),
+      owner: address,
+      operatorId: z.string().regex(/^\d+\.\d+\.\d+$/),
+      gateHash: hex32,
+      calibration: calibrationSchema,
+      maturity: digits.nullable(),
+      completedBlock: digits.nullable(),
+      receiptIds: z
+        .array(z.strictObject({ id: z.string(), hash: hex32, status: z.enum(["signed", "success", "reverted"]) }))
+        .nullable(),
+    })
+    .nullable()
+    .default(null),
+  deployments: z
+    .partialRecord(
+      z.enum(["feed", "market"]),
+      z.strictObject({
+        from: address,
+        dataHash: hex32,
+        args: z.array(z.string()),
+      }),
+    )
+    .default({}),
   topicId: z.string().nullable(),
   parent: z.string().nullable(),
   accounts: z.array(account),
@@ -179,7 +207,7 @@ const publicLoan = loan.pick({ loanId: true, requestId: true, lenderName: true }
   holdId: digits.nullable().default(null),
   opening: opening.pick({ id: true, phase: true }).nullable().default(null),
 });
-const publicStore = storeSchema.pick({ market: true, parent: true, topicId: true }).extend({
+const publicStore = storeSchema.pick({ market: true, feed: true, parent: true, topicId: true }).extend({
   accounts: z.array(account.pick({ role: true, address: true })),
   loans: z.object({ agent: publicLoan, bot: publicLoan }),
 });
@@ -210,6 +238,9 @@ export function loadStore(file = ".overnight.json", mode: "shared" | "handoff" =
   if (!existsSync(path))
     store = {
       market: null,
+      feed: null,
+      preparation: null,
+      deployments: {},
       topicId: null,
       parent: null,
       accounts: [],

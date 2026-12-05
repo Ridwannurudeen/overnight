@@ -36,7 +36,8 @@ const reads: PublicReads = {
   },
   async observe(actor, offers) {
     const source = readPublicStore();
-    if (!source?.market || !existsSync(".desk.json")) throw new ApiError(503, "The testnet market is not set up.");
+    if (!source?.market || !source.feed || !existsSync(".desk.json"))
+      throw new ApiError(503, "The testnet market and its dedicated feed are not set up.");
     if (!source.accounts.some(a => a.role === actor)) throw new ApiError(503, "This borrower account is not set up.");
     const plan = () => {
       const current = readScenarioPlan(actor);
@@ -44,10 +45,12 @@ const reads: PublicReads = {
       return current;
     };
     const market = source.market.address,
+      feed = source.feed.address,
       accts = source.accounts;
     return observePosition(
       {
         market,
+        feed,
         desk: loadMarketDesk(),
         ledger: readLedger(),
         accounts: accts,
@@ -56,6 +59,7 @@ const reads: PublicReads = {
           if (
             !current ||
             current.market?.address !== market ||
+            current.feed?.address !== feed ||
             current.accounts.find(a => a.role === who)?.address !== accts.find(a => a.role === who)?.address
           )
             throw new ApiError(409, "The active market changed. Refresh to read its current position.");

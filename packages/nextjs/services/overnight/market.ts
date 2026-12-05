@@ -3,6 +3,7 @@ import { GAS_CREATE_HOLD, GAS_HTS_APPROVE, GAS_HTS_TRANSFER, PARTITION } from ".
 import type { Entity } from "../repo/desk";
 import { toInt64 } from "../repo/math";
 import { overnightRepoAbi } from "./abi";
+import { verifiedDeployment } from "./feed";
 import {
   type Context,
   MarketExecutionError,
@@ -89,33 +90,21 @@ type HoldResult = ContractFunctionReturnType<typeof billAbi, "view", "getHoldFor
 
 export async function deployMarket(ctx: Context): Promise<Entity> {
   return sequence(ctx.store, async () => {
-    if (ctx.store.market) return ctx.store.market;
-    const ledger = getLedger(ctx);
-    await ledger.guard();
-    const { bill, stablecoin, token, feed } = ctx.desk;
-    const receipt = await transact(ctx, ledger, "setup/deploy", {
-      kind: "deploy",
-      signer: "operator",
-      args: [
-        bill.address,
-        stablecoin.address,
-        token.address,
-        feed.address,
-        DEMO.maxPriceAge,
-        DEMO.graceSeconds,
-        DEMO.secondsPerDay,
-        DEMO.minNoticeSeconds,
-      ],
-    });
-    const address = receipt.contractAddress;
-    if (!address) throw new Error("The market deployment receipt has no contract address.");
-    const contractId = await ledger.entity("contracts", address);
-    if (!contractId) throw new Error("The deployed market has not reached the mirror node.");
-    const entity = { address, contractId };
-    put(ctx, () => {
-      ctx.store.market = entity;
-    });
-    return entity;
+    await getLedger(ctx).guard();
+    const { bill, stablecoin, token } = ctx.desk,
+      feed = ctx.store.feed;
+    if (!feed || isAddressEqual(feed.address, ctx.desk.feed.address))
+      throw Error("A verified separate Overnight feed is required.");
+    return verifiedDeployment(ctx, "market", [
+      bill.address,
+      stablecoin.address,
+      token.address,
+      feed.address,
+      DEMO.maxPriceAge,
+      DEMO.graceSeconds,
+      DEMO.secondsPerDay,
+      DEMO.minNoticeSeconds,
+    ]);
   });
 }
 
@@ -759,6 +748,7 @@ export function createMarket(ctx: Context): MarketPort {
         ledger,
         market: requiredMarket(ctx),
         desk: ctx.desk,
+        feed: ctx.store.feed?.address ?? null,
         accounts: ctx.store.accounts,
         loan: who => ctx.store.loans[who],
       },

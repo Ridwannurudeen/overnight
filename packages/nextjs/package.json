@@ -9,6 +9,7 @@
     "format": "prettier --write . '!(node_modules|.next|contracts)/**/*'",
     "gate": "node --env-file=.env.local --import tsx scripts/gate.ts",
     "lint": "next lint",
+    "prepare:overnight": "node --import tsx scripts/prepare.ts",
     "serve": "next start",
     "start": "next dev",
     "test": "node --import tsx --test \"services/overnight/**/*.test.ts\""

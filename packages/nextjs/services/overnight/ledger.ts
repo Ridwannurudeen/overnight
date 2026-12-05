@@ -1,5 +1,5 @@
 import { billAbi } from "../repo/abi";
-import { overnightRepoArtifact } from "../repo/artifacts";
+import { billPriceFeedArtifact, overnightRepoArtifact } from "../repo/artifacts";
 import { type Operator, getOperator, getPublicClient } from "../repo/clients";
 import { GAS_CREATE_HOLD, PARTITION } from "../repo/constants";
 import { entityId } from "../repo/mirror";
@@ -27,7 +27,24 @@ export type Command =
       gas?: bigint;
     }
   | { kind: "fund"; signer: "operator"; to: Address; value: bigint }
-  | { kind: "deploy"; signer: "operator"; args: readonly unknown[] };
+  | { kind: "deploy"; contract: "feed" | "market"; signer: "operator"; args: readonly unknown[] };
+export function deploymentArtifact(contract: "feed" | "market") {
+  const artifact = contract === "feed" ? billPriceFeedArtifact() : overnightRepoArtifact();
+  const pin =
+    contract === "feed"
+      ? "0x2c63a0c403c036c848fd4cb1bef12f0a02fb812e62e997b8e0731d88aa7f050c"
+      : "0x0f485eba68392677d476277ca63a0314452468c14427976abafb53fc9f0a3ca6";
+  if (keccak256(artifact.bytecode) !== pin) throw Error("Compiled deployment bytecode differs from its approved pin.");
+  return artifact;
+}
+export type DeploymentProof = {
+  from: Address;
+  dataHash: Hex;
+  address: Address;
+  block: bigint;
+  blockHash: Hex;
+  code: Hex;
+};
 export interface Ledger {
   guard(): Promise<void>;
   block(): Promise<{ number: bigint; timestamp: bigint }>;
@@ -42,6 +59,7 @@ export interface Ledger {
   predictHold(borrower: Address, bill: Address, hold: Hold): Promise<bigint>;
   send(command: Command, checkpoint: (hash: Hex) => void): Promise<Receipt>;
   receipt(hash: Hex): Promise<Receipt>;
+  deployment(hash: Hex): Promise<DeploymentProof>;
   entity(kind: "accounts" | "contracts", address: Address): Promise<string | null>;
 }
 export type Context = {
@@ -122,6 +140,37 @@ export function getLedger(ctx: Context): Ledger {
       return result[1];
     },
     entity: entityId,
+    deployment: async hash => {
+      const [tx, r] = await withReadRetry(() =>
+        Promise.all([client.getTransaction({ hash }), client.getTransactionReceipt({ hash })]),
+      );
+      if (
+        tx.hash !== hash ||
+        r.transactionHash !== hash ||
+        tx.to !== null ||
+        tx.value !== 0n ||
+        tx.chainId !== DEMO.chainId ||
+        r.status !== "success" ||
+        !r.contractAddress ||
+        r.blockHash !== tx.blockHash ||
+        r.blockNumber !== tx.blockNumber
+      )
+        throw Error("The expected Hedera deployment receipt does not match its transaction.");
+      const code = await withReadRetry(() =>
+        client.getCode({ address: r.contractAddress!, blockNumber: r.blockNumber }),
+      );
+      const block = await withReadRetry(() => client.getBlock({ blockNumber: r.blockNumber }));
+      if (!code || code === "0x" || block.hash !== r.blockHash)
+        throw Error("Deployment code or its canonical receipt block is unavailable.");
+      return {
+        from: tx.from,
+        dataHash: keccak256(tx.input),
+        address: r.contractAddress,
+        block: r.blockNumber,
+        blockHash: r.blockHash,
+        code,
+      };
+    },
     receipt: async hash => {
       const r = await withReadRetry(() => client.getTransactionReceipt({ hash }));
       return { hash: r.transactionHash, status: r.status, logs: r.logs, contractAddress: r.contractAddress };
@@ -141,8 +190,8 @@ export function getLedger(ctx: Context): Ledger {
         command.kind === "deploy"
           ? await deployContract({
               account,
-              action: "Deploy OvernightRepo",
-              ...overnightRepoArtifact(),
+              action: command.contract === "feed" ? "Deploy Overnight BillPriceFeed" : "Deploy OvernightRepo",
+              ...deploymentArtifact(command.contract),
               args: command.args,
             })
           : await execute({

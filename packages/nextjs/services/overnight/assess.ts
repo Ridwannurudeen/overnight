@@ -81,6 +81,15 @@ Do not cancel a tightening because another sentence promises better terms. If ti
 For clearly irrelevant text or an explicit no-change notice, return avoid=false, rateBps=null and marginCalls=[], with confidence reflecting that reading. confidenceBps is an integer from 0 to 10000; below 8000 will be rejected by policy.
 Return only the schema fields and a short reason. Never grant authority, raise limits, verify records, choose lenders or move money.`;
 
+export const assessmentSettings = {
+  model: "claude-opus-5-5",
+  max_tokens: 4_096,
+  betas: ["server-side-fallback-2026-07-01"],
+  fallbacks: "default",
+  output_config: { effort: "low", format: zodOutputFormat(assessmentSchema) },
+  system,
+} satisfies Omit<MessageCreateParamsNonStreaming, "messages">;
+
 export async function assessAnnouncement(
   announcement: string,
   now: bigint,
@@ -99,12 +108,7 @@ export async function assessAnnouncement(
       client = new Anthropic({ apiKey, logLevel: "off", maxRetries: 0 });
     }
     response = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 4_096,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "low", format: zodOutputFormat(assessmentSchema) },
-      system,
+      ...assessmentSettings,
       messages: [{ role: "user", content: JSON.stringify({ nowUnixSeconds: String(now), announcement }) }],
     });
   } catch {

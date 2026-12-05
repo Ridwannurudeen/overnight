@@ -19,7 +19,8 @@ type ReadLedger = Pick<Ledger, "block" | "read">;
 export interface ObservationSource {
   ledger: ReadLedger;
   market: Address;
-  desk: Pick<MarketDesk, "bill" | "feed" | "token">;
+  desk: Pick<MarketDesk, "bill" | "token" | "feed">;
+  feed: Address | null;
   accounts: readonly Pick<Account, "address" | "role">[];
   loan(actor: Actor): {
     lenderName: string | null;
@@ -112,6 +113,12 @@ export async function observeMarket(
   }
   const { loanId: id, requestId } = reference;
   const block = head.number;
+  if (
+    !source.feed ||
+    isAddressEqual(source.feed, desk.feed.address) ||
+    !isAddressEqual(await readMarket<Address>("feed", [], block), source.feed)
+  )
+    throw Error("The market price feed differs from the configured Overnight feed.");
   const borrower = source.accounts.find(account => account.role === actor)?.address;
   if (!borrower) throw Error("Borrower account is missing.");
   const candidates = [
@@ -136,14 +143,7 @@ export async function observeMarket(
     readMarket<bigint>("cashScale", [], block),
     readMarket<bigint>("maxPriceAge", [], block),
     readMarket<number>("feedDecimals", [], block),
-    view<readonly [bigint, bigint, bigint, bigint, bigint]>(
-      ledger,
-      desk.feed.address,
-      feedAbi,
-      "latestRoundData",
-      [],
-      block,
-    ),
+    view<readonly [bigint, bigint, bigint, bigint, bigint]>(ledger, source.feed, feedAbi, "latestRoundData", [], block),
     view<bigint>(ledger, desk.token.address, cashAbi, "balanceOf", [borrower], block),
     view<bigint>(ledger, desk.bill.address, billAbi, "balanceOf", [borrower], block),
     readMarket<bigint>("outstandingPrincipal", [borrower], block),

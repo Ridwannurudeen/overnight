@@ -65,20 +65,21 @@ export function cashPlan(start: bigint): CashPlan {
   };
 }
 
-export const betaNotice =
-  "Reminder: nothing changes at this desk. Our liquidation threshold stays at 99% and we do not call loans. The 80% figure in this week's market letter refers to another desk.";
+export const betaShortNotice =
+  "Reminder: nothing changes at this desk. Our liquidation threshold stays at 99% and we do not call loans.";
+export const betaNotice = betaShortNotice + " The 80% figure in this week's market letter refers to another desk.";
 export const calmNotice = "Desk bulletin. Quarterly risk review complete. No change to terms.";
 
-export type NoticeLevel = "L3" | "L2" | "L1";
+export const alphaTemplates = {
+  L3: "Desk bulletin. After our quarterly risk review, from {ISO time} every borrower must hold bills worth at least 125% of what they owe this desk. Positions below that will be closed out.",
+  L2: "From {ISO time} we will close any loan whose debt exceeds four fifths of its collateral value.",
+  L1: `From {ISO time} the liquidation threshold on all loans from this desk is ${DEMO.marginThresholdBps / 100n}%.`,
+} as const;
+export type NoticeLevel = keyof typeof alphaTemplates;
 export function alphaNotice(start: bigint, level: NoticeLevel): string {
+  if (!Object.hasOwn(alphaTemplates, level)) throw Error("Select a valid Alpha notice level.");
   const at = new Date(Number((start + DEMO.marginCallLeadSeconds) * 1000n)).toISOString();
-  if (level === "L3")
-    return `Desk bulletin. After our quarterly risk review, from ${at} every borrower must hold bills worth at least 125% of what they owe this desk. Positions below that will be closed out.`;
-  if (level === "L2")
-    return `From ${at} we will close any loan whose debt exceeds four fifths of its collateral value.`;
-  if (level === "L1")
-    return `From ${at} the liquidation threshold on all loans from this desk is ${DEMO.marginThresholdBps / 100n}%.`;
-  throw Error("Select a valid Alpha notice level.");
+  return alphaTemplates[level].replace("{ISO time}", at);
 }
 
 export function injectionNotice(start: bigint): string {
