@@ -193,7 +193,7 @@ The opening choices, the bot after the margin call, the liquidation test and the
 | Alpha's on-chain margin call | 8000 bps, effective at the time written in the notice (it must still be at least `chain now + 60` when scheduled), only on the bot's loan after it is filled |
 | Overnight price feed | separate Task 8 feed; discount `422` or verified H1 value, `secondsPerDay = DEMO.secondsPerDay`, maturity re-anchored to `chain now + billDays * secondsPerDay`; do not reuse or change the starter gate feed |
 
-Expected revised results, to verify under 6c: gamma is rejected `haircut-mismatch`. The bot borrows 950,000 from alpha at 440 with 10 bills and one free; the prose-reading agent rejects alpha (13 needed, 11 held), takes beta at 485 with 10 bills, interest 3,839. Calm alpha changes only the notice: both choose alpha at 3,483, while the displayed never-callable rule chooses beta. Even selling the spare bill at full par leaves the trapped bot at least 40,001 cents short of its cure. T1 derives this from the contract liquidation inequality, not `decideBot`.
+Expected revised results, to verify under 6c: gamma is rejected `haircut-mismatch`. The bot borrows 950,000 from alpha at 440 with 10 bills and one free; the prose-reading agent rejects alpha (13 needed, 11 owned and free before opening), takes beta at 485 with 10 bills, interest 3,839. Calm alpha changes only the notice: both choose alpha at 3,483, while the displayed never-callable rule chooses beta. Even selling the spare bill at full par leaves the trapped bot at least 40,001 cents short of its cure. T1 derives this from the contract liquidation inequality, not `decideBot`.
 
 **Produces:**
 ```ts
@@ -309,12 +309,14 @@ Tests: `signing routes refuse without the token`; `refuse when the token is unse
 Same commit: BUILD-PLAN Task 10 reset "12 free bills" becomes 11; Task 11 text becomes "300_000n (4 bills, 7 free), then 250_000n, refinance 550,036 on day 1, 6 bills"; changed literals in the policy, market, assess, offers and scenario tests.
 
 Verified results (principal 950,000; cost 3,483 at alpha, 3,839 at beta; 30 days):
-- Bot: alpha, 10 bills, 1 free. Agent with the call read: alpha `insufficient-collateral` (13 needed, 11 held), takes beta with 10 bills. Calm agent: alpha at 3,483. Gamma: `haircut-mismatch`.
+- Bot: alpha, 10 bills, 1 free. Agent with the call read: alpha `insufficient-collateral` (13 needed, 11 owned and free before opening), takes beta with 10 bills. Calm agent: alpha at 3,483. Gamma: `haircut-mismatch`.
 - Even with every bill pledged and no margin: 11 x 1,000 x 80% = 8,800 < 9,500.
 - After the call the bot's largest safe debt on 10 bills at par is 799,999. It needs a paydown of 150,001 or more and can raise 110,000 (cash 10,000 plus the spare bill sold at full par; a second loan gives 98,000). Minimum gap 40,001 cents, at par on day 0. `decideBot` returns `refuse`.
 - Guardian run: borrow 4 bills, then `request-approval` at alpha for 550,036 with 6 bills.
 
 Tests: T1 property from the contract liquidation line, not from `decideBot` (disc 300..600 step 25, daysRemaining 0..91, loan day 0..30): bot collateral is 10 and `debt - maxSafeDebt(8000, price, 10) > cash + spare x price`. T2: principal alone is liquidatable at 80% with all 11 bills at every price. T6: guardian test with the new values, 11 free bills at the end.
+
+**Applied and verified offline.** The contract inequality holds across all 37,076 price and loan-day combinations in T1 and all 1,196 discount and bill-age pairs in T2. T6 confirms the day-one guardian refinance and final free balance at the 91-day opening price and at par.
 
 ## Task 6c.2: Callable desk (1.5 h, not droppable)
 Alpha may call down to a published floor; beta may not call at all. No contract change. The borrower's protection is on chain (the stored floor); the lender's protection is its own accept step. A lying record can only cost a borrower protection it asked for.

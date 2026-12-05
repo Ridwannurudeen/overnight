@@ -122,7 +122,7 @@ test("public preview runs the model once and returns a new decision after cash c
   const second = await app.preview("alpha.fixture.eth", "Same", limits, parse);
   assert.equal(models, 1);
   assert.equal(first.action.type, "borrow");
-  assert.equal(first.action.quote.principal, "900000");
+  assert.equal(first.action.quote.principal, "950000");
   assert.equal(first.action.quote.termDays, "30");
   assert.equal(first.action.quote.collateral, "10");
   assert.equal(first.assessment.status, "assessed");
@@ -162,7 +162,7 @@ test("state renders each actor's verified lender verdict and exact collateral ca
   assert.equal(state.actors.bot.decision?.verdicts.find(v => v.selected)?.name, "alpha.fixture.eth");
   assert.deepEqual(state.actors.agent.decision?.verdicts.find(v => v.name === "alpha.fixture.eth")?.collateral, {
     threshold: "8000",
-    bills: "12",
+    bills: "13",
     reserve: "1",
   });
   assert.equal(

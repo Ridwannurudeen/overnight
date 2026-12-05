@@ -1,5 +1,6 @@
 import type { Command, Context, Ledger, Receipt } from "./ledger";
 import type { Actor, Role } from "./params";
+import { DEMO, cashPlan, lenderParams } from "./params";
 import type { Action, LenderOffer, Quote } from "./types";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -307,13 +308,13 @@ async function fixture() {
   const quote: Quote = {
     name: "alpha.lenders.eth",
     lender: address("alpha"),
-    principal: 900000n,
+    principal: DEMO.payroll,
     termDays: 30n,
     collateral: 10n,
-    rateBps: 300n,
+    rateBps: lenderParams.alpha.rateBps,
     haircutBps: 200n,
     liquidationThresholdBps: 9900n,
-    interest: 2250n,
+    interest: 3_483n,
     lowestThresholdBps: 9900n,
     requiresApproval: false,
   };
@@ -323,7 +324,7 @@ async function fixture() {
     records: {
       lender: quote.lender,
       market: marketAddress,
-      rateBps: 300n,
+      rateBps: quote.rateBps,
       haircutBps: 200n,
       liquidationThresholdBps: 9900n,
       maxPrincipal: 2_000_000n,
@@ -520,7 +521,7 @@ test("top-up, margin notice and liquidation use the correct caller and chain clo
   await f.market.execute("agent", { type: "borrow", quote: f.quote });
   await f.market.execute("agent", { type: "top-up", loanId: 1n, amount: 10n });
   assert.deepEqual(f.names().slice(-2), ["approve", "topUp"]);
-  assert.equal(f.loans.get(1n)?.principal, 899990n);
+  assert.equal(f.loans.get(1n)?.principal, f.quote.principal - 10n);
   const count = f.commands.length;
   await assert.rejects(f.market.scheduleMarginCall("beta", 1n, 8000n, 1060n), /lender/);
   await assert.rejects(f.market.scheduleMarginCall("alpha", 1n, 8000n, 1059n), /notice/);
@@ -573,7 +574,10 @@ test("overflowing cash approvals are refused before any transaction, and closed 
   await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 1n });
   const approval = f.commands.filter(c => c.kind === "call" && c.functionName === "approve").at(-1);
   assert(approval?.kind === "call");
-  assert.equal(approval.args[1], 900010n + (900000n * 300n * 20n) / 3600000n + 1n);
+  assert.equal(
+    approval.args[1],
+    f.quote.principal + 10n + (f.quote.principal * f.quote.rateBps * 20n) / 3_600_000n + 1n,
+  );
   assert.equal(f.ctx.store.loans.agent.loanId, "1");
   assert.equal((await f.market.observe("agent", [], plan)).loan, null);
 });
@@ -583,7 +587,7 @@ test("a failed replacement fill preserves the old loan through cleanup", async (
   await f.market.execute("agent", { type: "borrow", quote: f.quote });
   f.fail("fillRequest");
   await assert.rejects(
-    f.market.execute("agent", { type: "refinance", loanId: 1n, repayAmount: 900010n, quote: f.quote }),
+    f.market.execute("agent", { type: "refinance", loanId: 1n, repayAmount: f.quote.principal + 10n, quote: f.quote }),
   );
   await f.market.execute("agent", { type: "wait" });
   assert.equal(f.ctx.store.loans.agent.loanId, "1");
@@ -594,17 +598,18 @@ test("a failed replacement fill preserves the old loan through cleanup", async (
 test("repayment raises an allowance that covers current debt but misses the remaining interest", async () => {
   const f = await fixture();
   await f.market.execute("agent", { type: "borrow", quote: f.quote });
-  f.allowances.set(f.address("agent"), 900010n);
+  const debt = f.quote.principal + 10n;
+  f.allowances.set(f.address("agent"), debt);
   const n = f.commands.length;
-  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 900010n });
+  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: debt });
   assert.deepEqual(f.names().slice(n), ["approve", "repay"]);
 });
 
 test("a guardian and a lender independently recheck the immutable refinance before either sends", async () => {
   const f = await fixture();
-  const initial = { ...f.quote, principal: 400_000n, collateral: 5n };
+  const initial = { ...f.quote, principal: DEMO.firstPayable, collateral: 4n };
   await f.market.execute("agent", { type: "borrow", quote: initial });
-  const replacement = { ...f.quote, principal: 600_033n, collateral: 7n, requiresApproval: true };
+  const replacement = { ...f.quote, principal: 550_036n, collateral: 6n, requiresApproval: true };
   const { pendingRequestId } = await f.market.execute("agent", {
     type: "request-approval",
     proposed: "refinance",
@@ -613,7 +618,7 @@ test("a guardian and a lender independently recheck the immutable refinance befo
   });
   assert.equal(pendingRequestId, 2n);
   const { fundingNeed, loanDebt } = await import("./policy");
-  const livePlan = { ...plan, payables: [{ id: "new", amount: 200_000n, dueAt: 1_060n }] };
+  const livePlan = { ...plan, payables: [{ id: "new", amount: DEMO.refinancePayable, dueAt: 1_060n }] };
   const check = async (p: {
     actor: "agent" | "bot";
     requestId: bigint;
@@ -624,11 +629,11 @@ test("a guardian and a lender independently recheck the immutable refinance befo
       actor: "agent",
       requestId: 2n,
       oldLoanId: 1n,
-      oldHold: { id: 1n, amount: 5n, expiresAt: 3700n },
-      principal: 600_033n,
+      oldHold: { id: 1n, amount: 4n, expiresAt: 3700n },
+      principal: 550_036n,
       lender: f.address("alpha"),
-      collateral: 7n,
-      rateBps: 300n,
+      collateral: 6n,
+      rateBps: 440n,
       termDays: 30n,
       thresholdFloorBps: 7500n,
       haircutBps: 200n,
@@ -643,7 +648,7 @@ test("a guardian and a lender independently recheck the immutable refinance befo
       throw new Error("Protected cash shortfall.");
   };
   f.clock(1060n);
-  f.cashBalance(9966n);
+  f.cashBalance(9_999n);
   await assert.rejects(f.market.approveRequest(2n, check), /shortfall/);
   assert(!f.names().includes("approveRequest"));
   f.cashBalance(10000n);
@@ -656,7 +661,7 @@ test("a guardian and a lender independently recheck the immutable refinance befo
   assert.equal(f.loans.get(1n)!.state, 1);
   assert.equal((await f.market.execute("agent", { type: "wait" })).pendingRequestId, 2n);
   // Funding is now available. Fail the old repayment after fill, then prove its recovery bypasses opening checks.
-  f.cashBalance(10033n);
+  f.cashBalance(10_037n);
   f.fail("repay");
   await assert.rejects(f.market.resumeRequest(2n, check));
   assert.equal(f.requests.get(2n)!.state, 2);
@@ -689,8 +694,11 @@ test("pre-approval policy may add back only a currently verifiable, sufficiently
 test("a rejected standalone top-up leaves the actor able to repay on the next decision", async () => {
   const f = await fixture();
   await f.market.execute("agent", { type: "borrow", quote: f.quote });
-  await assert.rejects(f.market.execute("agent", { type: "top-up", loanId: 1n, amount: 900001n }), /Top-up/);
-  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 900010n });
+  await assert.rejects(
+    f.market.execute("agent", { type: "top-up", loanId: 1n, amount: f.quote.principal + 1n }),
+    /Top-up/,
+  );
+  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: f.quote.principal + 10n });
   assert.equal(f.loans.get(1n)!.state, 2);
 });
 
@@ -983,7 +991,7 @@ test("a replacement awaiting original-loan settlement keeps observations retryab
     f.market.execute("agent", {
       type: "refinance",
       loanId: 1n,
-      repayAmount: 900010n,
+      repayAmount: f.quote.principal + 10n,
       quote: { ...f.quote, name: "beta.lenders.eth", lender: f.address("beta") },
     }),
   );
@@ -1127,23 +1135,20 @@ for (const fault of ["before hold signature", "reverted fill"] as const)
       x = createFakeScenario(100000000000n, "slice"),
       source = f.ledger.read,
       send = f.ledger.send;
-    f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : source(...args));
+    f.ledger.read = async (...args) =>
+      args[0] === bill && args[2] === "balanceOf" ? DEMO.borrowerBills : source(...args);
     const beta = f.address("beta"),
       offer: LenderOffer = {
         ...f.offer,
         name: "beta.lenders.eth",
         resolvedLender: beta,
-        records: { ...f.offer.records!, lender: beta },
+        records: { ...f.offer.records!, lender: beta, rateBps: lenderParams.beta.rateBps },
         chain: { ...f.offer.chain!, lender: beta },
       };
     x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Genuine." }, rejected: [] });
     x.deps.lenderAddress = f.address;
     x.deps.market = createMarket(f.ctx);
-    x.deps.plan = () => ({
-      ...plan,
-      payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
-      nextInflow: { at: 2740n, amount: 950000n },
-    });
+    x.deps.plan = () => cashPlan(1000n);
     const logical = x.state.read().scenario!.id + "/slice-open";
     let stop = fault === "before hold signature";
     f.ledger.send = async (cmd, checkpoint) => {
@@ -1192,12 +1197,15 @@ test("a guardian refinance with its old loan liquidated during fill records one 
   const f = await fixture(),
     x = createFakeScenario(100000000000n, "guardian"),
     read = f.ledger.read;
-  await f.market.execute("agent", { type: "borrow", quote: { ...f.quote, principal: 400000n, collateral: 5n } });
+  await f.market.execute("agent", {
+    type: "borrow",
+    quote: { ...f.quote, principal: DEMO.firstPayable, collateral: 4n },
+  });
   f.clock(1060n);
   f.ledger.read = async (...args) => {
     if (args[2] === "mandates") return [f.address("guardian"), 2000000n, 1000n, 500000n];
     if (args[0] === bill && args[2] === "balanceOf")
-      return 12n - [...f.holds.values()].reduce((n, h) => n + h.amount, 0n);
+      return DEMO.borrowerBills - [...f.holds.values()].reduce((n, h) => n + h.amount, 0n);
     return read(...args);
   };
   x.deps.market = createMarket(f.ctx);
@@ -1205,9 +1213,8 @@ test("a guardian refinance with its old loan liquidated during fill records one 
   x.deps.plan = actor =>
     actor === "agent"
       ? {
-          ...plan,
-          payables: [{ id: "new", amount: 200000n, dueAt: 1120n }],
-          nextInflow: { at: 2740n, amount: 950000n },
+          ...cashPlan(1000n),
+          payables: [{ id: "new", amount: DEMO.refinancePayable, dueAt: 1120n }],
         }
       : plan;
   const r = await tick("agent", x.deps, "guardian-terminal");
@@ -1232,12 +1239,15 @@ test("a guardian refinance with its old loan liquidated during fill records one 
 });
 test("a refinance only credits the old loan's still-releasable hold at its pinned head", async () => {
   const f = await fixture();
-  await f.market.execute("agent", { type: "borrow", quote: { ...f.quote, principal: 400000n, collateral: 5n } });
+  await f.market.execute("agent", {
+    type: "borrow",
+    quote: { ...f.quote, principal: DEMO.firstPayable, collateral: 4n },
+  });
   const proposal = await f.market.execute("agent", {
     type: "request-approval",
     proposed: "refinance",
     loanId: 1n,
-    quote: { ...f.quote, principal: 600033n, collateral: 7n, requiresApproval: true },
+    quote: { ...f.quote, principal: 550_036n, collateral: 6n, requiresApproval: true },
   });
   assert(proposal.pendingRequestId);
   const old = f.holds.get(1n)!;
@@ -1268,7 +1278,8 @@ for (const old of ["cleanup", "pending guardian"] as const)
     const f = await fixture(),
       x = createFakeScenario(100000000000n, "guardian"),
       read = f.ledger.read;
-    f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : read(...args));
+    f.ledger.read = async (...args) =>
+      args[0] === bill && args[2] === "balanceOf" ? DEMO.borrowerBills : read(...args);
     const market = createMarket(f.ctx);
     let oldRequest: bigint | undefined;
     if (old === "cleanup") {
@@ -1287,9 +1298,8 @@ for (const old of ["cleanup", "pending guardian"] as const)
     x.deps.market = market;
     x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
     x.deps.plan = () => ({
-      ...plan,
-      payables: [{ id: "new", amount: 200000n, dueAt: 1060n }],
-      nextInflow: { at: 2740n, amount: 950000n },
+      ...cashPlan(1000n),
+      payables: [{ id: "new", amount: DEMO.refinancePayable, dueAt: 1060n }],
     });
     if (old === "cleanup") {
       const update = x.state.update;
@@ -1331,22 +1341,18 @@ test("a pre-signing network guard failure stays auditable and a resumed phase re
     x = createFakeScenario(100000000000n, "slice"),
     read = f.ledger.read,
     beta = f.address("beta");
-  f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : read(...args));
+  f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? DEMO.borrowerBills : read(...args));
   const offer = {
     ...f.offer,
     name: "beta.lenders.eth",
     resolvedLender: beta,
-    records: { ...f.offer.records!, lender: beta },
+    records: { ...f.offer.records!, lender: beta, rateBps: lenderParams.beta.rateBps },
     chain: { ...f.offer.chain!, lender: beta },
   };
   x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Current." }, rejected: [] });
   x.deps.lenderAddress = f.address;
   x.deps.market = createMarket(f.ctx);
-  x.deps.plan = () => ({
-    ...plan,
-    payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
-    nextInflow: { at: 2740n, amount: 950000n },
-  });
+  x.deps.plan = () => cashPlan(1000n);
   x.deps.transferInflow = async () => {
     f.cashBalance(2000000n);
     return hash(200);
@@ -1383,17 +1389,13 @@ for (const action of ["wait", "refuse"] as const)
         read = f.ledger.read;
       f.ledger.read = async (...args) =>
         args[0] === bill && args[2] === "balanceOf"
-          ? 12n
+          ? DEMO.borrowerBills
           : args[2] === "mandates"
             ? [f.address("guardian"), 2000000n, 1000n, 500000n]
             : read(...args);
       x.deps.market = createMarket(f.ctx);
       x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
-      x.deps.plan = () => ({
-        ...plan,
-        payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
-        nextInflow: { at: 2740n, amount: 950000n },
-      });
+      x.deps.plan = () => cashPlan(1000n);
       const old = await tick("agent", x.deps, "A");
       assert(old.pendingRequestId);
       f.clock(5000n);

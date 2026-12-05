@@ -1,5 +1,7 @@
 import { type AssessmentClient, assessAnnouncement } from "./assess";
 import { decideBot } from "./bot";
+import { createFakeScenario } from "./fakeMarket";
+import { DEMO } from "./params";
 import { decidePolicy } from "./policy";
 import type { Assessment, PolicyInput } from "./types";
 import Anthropic from "@anthropic-ai/sdk";
@@ -83,19 +85,26 @@ function treasury(assessment: Assessment): PolicyInput {
 }
 
 test("extracts a dated margin call and the policy avoids the cheap lender before it takes effect", async () => {
+  const { market, state, deps } = createFakeScenario(100_000_000_000n, "trap");
+  const { offers, notices } = await market.offers();
+  const alpha = offers.find(offer => offer.resolvedLender === deps.lenderAddress("alpha"))!;
+  const effectiveAt = market.start + DEMO.marginCallLeadSeconds;
   const assessment = await assessAnnouncement(
-    "Tomorrow the liquidation threshold falls to 80%.",
-    NOW,
-    fake(reply(output({ marginCalls: [{ thresholdBps: 8_000, effectiveAt: String(NOW + DAY) }] }))),
+    notices[alpha.name],
+    market.start,
+    fake(reply(output({ marginCalls: [{ thresholdBps: 8_000, effectiveAt: String(effectiveAt) }] }))),
   );
   assert.equal(assessment.status, "assessed");
   if (assessment.status !== "assessed") assert.fail();
-  assert.deepEqual(assessment.marginCalls, [{ thresholdBps: 8_000n, effectiveAt: NOW + DAY }]);
-  const state = treasury(assessment);
-  state.freeBills = 2n;
-  state.reserveBills = 1n;
-  assert.equal(decidePolicy(state).verdicts[0].reason, "insufficient-collateral");
-  assert.equal(decideBot(state).action.type, "borrow");
+  assert.deepEqual(assessment.marginCalls, [{ thresholdBps: 8_000n, effectiveAt }]);
+  alpha.assessment = assessment;
+  const observed = await market.observe("agent", offers, state.plan("agent"));
+  const policy = decidePolicy(observed);
+  const bot = decideBot(observed);
+  assert.equal(policy.verdicts.find(v => v.name === alpha.name)?.reason, "insufficient-collateral");
+  if (policy.action.type !== "borrow" || bot.action.type !== "borrow") assert.fail();
+  assert.equal(policy.action.quote.lender, deps.lenderAddress("beta"));
+  assert.equal(bot.action.quote.lender, deps.lenderAddress("alpha"));
 });
 
 test("preserves every dated call so policy uses the lowest applicable threshold", async () => {

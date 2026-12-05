@@ -20,14 +20,14 @@ export const DEMO = {
   lenderCash: 2_000_000n,
   maxPrincipalCents: 2_000_000n,
   maxTermDays: 60n,
-  borrowerBills: 12n,
+  borrowerBills: 11n,
   borrowerCash: 10_000n,
   cashBuffer: 10_000n,
   reserveBills: 1n,
   safetyMarginBps: 200n,
-  payroll: 900_000n,
+  payroll: 950_000n,
   payrollDueSeconds: 60n,
-  inflow: 950_000n,
+  inflow: 1_000_000n,
   inflowDays: 29n,
   principalCap: 2_000_000n,
   maxRateBps: 1_000n,
@@ -37,12 +37,11 @@ export const DEMO = {
   approvalHoldMarginSeconds: 3_600n,
   marginCallLeadSeconds: 600n,
   marginThresholdBps: 8_000n,
-  discountRateBps: 500n,
+  discountRateBps: 422n,
   billDays: 91n,
-  billSecondsPerDay: 10n,
   guardianApprovalAbove: 500_000n,
-  firstPayable: 400_000n,
-  refinancePayable: 200_000n,
+  firstPayable: 300_000n,
+  refinancePayable: 250_000n,
 } as const;
 
 const standardTerms = {
@@ -52,8 +51,8 @@ const standardTerms = {
   chainThresholdBps: 9_900n,
 };
 export const lenderParams = {
-  alpha: { ...standardTerms, rateBps: 300n },
-  beta: { ...standardTerms, rateBps: 480n },
+  alpha: { ...standardTerms, rateBps: 440n },
+  beta: { ...standardTerms, rateBps: 485n },
   gamma: { ...standardTerms, rateBps: 250n, chainHaircutBps: 600n, chainThresholdBps: 9_500n },
 } as const;
 

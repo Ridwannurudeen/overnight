@@ -644,3 +644,37 @@ signing or second ENS builder was authorized. A configured Portal Hedera operato
 is used as configured; skip6b when its ID is set. The project key remains the
 separate Sepolia signer. No actual private file was inspected. Next:6c.1 values,
 property sweeps and guardian regression, then the stated commit order.
+
+## 2026-12-05 — Task 6c.1 revised values and independent trap proof
+
+Applied borrowerBills11, payroll950000, inflow1000000, alpha440/beta485 bps,
+discount422 and guardian payables300000/250000. Deleted the unused
+billSecondsPerDay only; the global7500 floor stays until6c.2. No production
+contract, starter gate/repo module, constants or ENS source changed. Updated
+dependent mock values while retaining their approval, hold, failure and recovery
+checks. BUILD-PLAN clarifies owned/free bills versus an encumbered hold; Task10
+reset11 and Task11 targets were already updated in4468b13.
+
+Test-first: six targeted regressions failed under the old values, then passed.
+T1 checks37076 price/loan-day cases against the contract's strict liquidation
+inequality, counting the spare bill at full sale price, independently of the
+bot's post-call action. Minimum cure gap40001 cents occurs at par/day0.
+T2 checks1196 discount/age pairs; even all11 bills at par permit880000 at80%,
+below950000 principal. T6 checks four bills for300000, a day-one550036 refinance
+on six bills, and all11 free after repayment, at opening price and par. The
+single revised Forge trap fixture uses isolated11-bill accounts, actual payroll
+transfers, an80% day10 call, full bot seizure and successful agent repayment.
+
+Independent cold verdict APPROVE, no actionable findings. Brief and findings:
+prompts/6c1-cold-review.md and reviews/6c1-cold-review.md. Builder focused177/177
+passed. Main process independently passed web types, Next lint, explicit
+overnight service ESLint, **239/239 serial web tests**, zero skips/cancels;
+isolated Forge build and **142 tests**, zero failures and one existing Hedera-only
+skip; ENS types. The isolated Forge configuration and empty child directory
+were removed. Unchanged ENS fork source retains Task7's35/35 result; no new
+ENS fork run is claimed here. Full diff checks passed.
+
+Unverified: all new values on real ATS/HTS, actual model behavior and live
+spend/latency. The call-floor lender acceptance and third comparison are6c.2,
+not features of this commit. No real-network signing, push, deployment or
+submission occurred. Next:6c.2, then6d andE0 in the agreed order.

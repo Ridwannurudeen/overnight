@@ -1,4 +1,5 @@
 import { decideBot } from "./bot";
+import { DEMO, lenderParams } from "./params";
 import { decidePolicy, fundingNeed, interest, loanDebt } from "./policy";
 import type { Assessment, LenderOffer, OfferRecords, OpenLoan, PolicyInput, RejectionReason } from "./types";
 import assert from "node:assert/strict";
@@ -511,7 +512,7 @@ test("new credit always leaves spare bills even when the requested reserve is ze
 
 test("interest matches whole-day accrual, early repayment, term cap and top-up segments", () => {
   const position = loan();
-  assert.equal(interest(960_000n, 480n, 30n), 3_840n);
+  assert.equal(interest(DEMO.payroll, lenderParams.beta.rateBps, 30n), 3_839n);
   assert.equal(loanDebt(position, position.openedAt + DAY - 1n, DAY), 90_000n);
   assert.equal(loanDebt(position, position.openedAt + DAY, DAY), 90_090n);
   assert.equal(loanDebt(position, position.openedAt + 100n * DAY, DAY), 90_900n);

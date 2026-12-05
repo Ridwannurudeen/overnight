@@ -1,15 +1,58 @@
+import { decideBot } from "./bot";
 import { createFakeScenario } from "./fakeMarket";
+import { DEMO } from "./params";
 import { approveAndResume, tick } from "./run";
 import { createScenarioState, runGuardian, runSlice, runTrap } from "./scenario";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-for (const price of [98_736_111_111n, 100_000_000_000n]) {
+function* trapPrices() {
+  for (let discount = 300n; discount <= 600n; discount += 25n)
+    for (let daysRemaining = 0n; daysRemaining <= 91n; daysRemaining++)
+      yield (100_000_000_000n * (3_600_000n - discount * daysRemaining)) / 3_600_000n;
+}
+
+test("the bot cannot cure an 80% call with its cash and every spare bill throughout the price and loan-day grid", async () => {
+  const x = createFakeScenario(100_000_000_000n, "trap");
+  const input = await x.market.observe("bot", (await x.market.offers()).offers, x.deps.plan("bot"));
+  const payroll = input.payables.reduce((total, bill) => total + bill.amount, 0n);
+  let minimumGap8: bigint | undefined;
+  for (const price of trapPrices()) {
+    const decision = decideBot({ ...input, price: { ...input.price, value8: price } });
+    assert.equal(decision.action.type, "borrow");
+    if (decision.action.type !== "borrow") assert.fail();
+    const quote = decision.action.quote;
+    assert.equal(quote.lender, x.deps.lenderAddress("alpha"));
+    assert.equal(quote.collateral, 10n);
+    const cashAfterPayroll = input.cash + quote.principal - payroll;
+    const spareBills = input.freeBills - quote.collateral;
+    // OvernightRepo.liquidate permits equality. Debt is in cents and a bill price has eight decimals.
+    const maxSafeDebt = (8_000n * price * quote.collateral - 1n) / (input.cashScale * 10_000n);
+    for (let loanDay = 0n; loanDay <= 30n; loanDay++) {
+      const debt = quote.principal + (quote.principal * quote.rateBps * loanDay) / 3_600_000n;
+      const gap8 = (debt - maxSafeDebt - cashAfterPayroll) * input.cashScale - spareBills * price;
+      assert.ok(gap8 > 0n, `Cure covers the call at price ${price}, loan day ${loanDay}`);
+      if (minimumGap8 === undefined || gap8 < minimumGap8) minimumGap8 = gap8;
+    }
+  }
+  assert.equal(minimumGap8, 40_001n * input.cashScale);
+});
+
+test("principal alone reaches the 80% liquidation threshold even with every borrower bill pledged", () => {
+  for (const price of trapPrices())
+    assert.ok(DEMO.payroll * DEMO.cashScale * 10_000n >= 8_000n * price * DEMO.borrowerBills, `Price ${price}`);
+});
+
+for (const price of [98_933_277_777n, 100_000_000_000n]) {
   test("trap liquidation at price " + price, async () => {
     const x = createFakeScenario(price, "trap");
     const result = await runTrap(x.deps);
     assert.equal(result.bot.decision.action.type, "borrow");
     assert.equal(result.agent.decision.action.type, "borrow");
+    if (result.bot.decision.action.type !== "borrow" || result.agent.decision.action.type !== "borrow") assert.fail();
+    assert.equal(result.bot.decision.action.quote.interest, 3_483n);
+    assert.equal(result.agent.decision.action.quote.interest, 3_839n);
+    assert.equal(result.agent.decision.action.quote.collateral, 10n);
     assert.equal(result.bot.decision.verdicts.find(v => v.name.startsWith("alpha"))?.reason, "eligible");
     assert.equal(
       result.agent.decision.verdicts.find(v => v.name.startsWith("alpha"))?.reason,
@@ -23,13 +66,19 @@ for (const price of [98_736_111_111n, 100_000_000_000n]) {
   test("guardian refinance and early repayment at " + price, async () => {
     const x = createFakeScenario(price, "guardian");
     const r = await runGuardian(x.deps);
+    assert.equal(r.first.decision.action.type, "borrow");
+    if (r.first.decision.action.type !== "borrow") assert.fail();
+    assert.equal(r.first.decision.action.quote.principal, 300_000n);
+    assert.equal(r.first.decision.action.quote.collateral, 4n);
     assert.equal(r.replacement.decision.action.type, "request-approval");
     if (r.replacement.decision.action.type !== "request-approval") assert.fail();
-    assert.equal(r.replacement.decision.action.quote.principal, 600033n);
-    assert.equal(r.replacement.decision.action.quote.collateral, 7n);
+    assert.equal(r.replacement.decision.inputs.now, r.first.decision.inputs.now + DEMO.secondsPerDay);
+    assert.equal(r.replacement.decision.inputs.freeBills, 7n);
+    assert.equal(r.replacement.decision.action.quote.principal, 550_036n);
+    assert.equal(r.replacement.decision.action.quote.collateral, 6n);
     assert.equal(r.repaid.decision.reason, "early-repayment");
     assert.equal(x.market.position("agent")?.state, "repaid");
-    assert.equal(x.market.free("agent"), 12n);
+    assert.equal(x.market.free("agent"), 11n);
   });
 }
 test("a thin slice repays after confirmed inflow while protecting unpaid payroll", async () => {
@@ -87,7 +136,7 @@ test("untrusted provider failures expose only safe names and the correct receipt
 });
 test("an approval consensus outage stops before lender fill and a retry reuses the guardian confirmation", async () => {
   const x = createFakeScenario(100000000000n, "guardian");
-  x.market.limits.agent = 300000n;
+  x.market.limits.agent = DEMO.firstPayable - 1n;
   const r = await tick("agent", x.deps, "needs-guardian");
   assert(r.pendingRequestId);
   assert.equal(x.market.position("agent"), null);
@@ -112,7 +161,7 @@ test("an approval consensus outage stops before lender fill and a retry reuses t
 });
 test("recovery after guardian confirmation and before local outcome saves the real signing evidence", async () => {
   const x = createFakeScenario(100000000000n, "guardian");
-  x.market.limits.agent = 300000n;
+  x.market.limits.agent = DEMO.firstPayable - 1n;
   const r = await tick("agent", x.deps, "crash-guardian");
   assert(r.pendingRequestId);
   const real = x.state.update;
@@ -207,7 +256,7 @@ test("a day of old-loan interest between approval and fill preserves the unpaid 
   };
   await assert.rejects(runGuardian(x.deps), /PendingRequestUnsafe/);
   assert.equal(x.market.sends.filter(s => s.name === "fill").length, 1);
-  assert.equal(x.state.plan("agent").payables[0].amount, 200000n);
+  assert.equal(x.state.plan("agent").payables[0].amount, 250_000n);
   const request = Object.values(x.state.read().requests)[0];
   assert(request.fillEvidence && request.approvalEvidence);
   assert(
@@ -318,7 +367,7 @@ test("a crash after observing a changed action never makes the changed action th
 });
 test("approval evidence binds its exact live hold and the policy decision with only that collateral returned", async () => {
   const x = createFakeScenario(100000000000n, "guardian");
-  x.market.limits.agent = 300000n;
+  x.market.limits.agent = DEMO.firstPayable - 1n;
   const r = await tick("agent", x.deps, "held-budget");
   assert(r.pendingRequestId);
   await approveAndResume(r.pendingRequestId, x.deps);
@@ -389,7 +438,7 @@ test("discovery transport details never enter either durable journal", async t =
 for (const stage of ["approval", "fill"] as const)
   test("an immutable overcollateralized request cannot breach the actual reserve at " + stage, async () => {
     const x = createFakeScenario(100000000000n, "guardian");
-    x.market.limits.agent = 300000n;
+    x.market.limits.agent = DEMO.firstPayable - 1n;
     const r = await tick("agent", x.deps, "reserve-" + stage);
     assert(r.pendingRequestId);
     let changed = stage === "approval";
@@ -448,8 +497,8 @@ test("guardian and lender Mirror rows show the validating verdict with actual fr
     entries = records.filter(r => r.reason === "guardian-approved" || r.reason === "guardian-request-settled");
   assert.equal(entries.length, 2);
   for (const record of entries) {
-    assert.equal(record.inputs.freeBills, "0");
-    assert.equal(record.inputs.heldBills, "7");
+    assert.equal(record.inputs.freeBills, "1");
+    assert.equal(record.inputs.heldBills, "6");
     assert(record.verdicts.some(([n, v]) => n.startsWith("alpha") && v === "eligible"));
   }
 });

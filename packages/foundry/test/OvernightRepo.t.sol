@@ -1288,30 +1288,45 @@ contract OvernightRepoTest is Test {
     function test_trapCheapestLenderLiquidatesNaiveBorrowerAgentChoosesSafeLender() public {
         // The test supplies the decision after reading the announcement; it does not parse natural language.
         address naive = makeAddr("naive");
+        borrower = makeAddr("trap agent");
         _configure(naive);
-        bill.issue(naive, BILLS);
+        _configure(borrower);
+        bill.issue(naive, 11);
+        bill.issue(borrower, 11);
+        cash.mint(naive, 10_000);
+        cash.mint(borrower, 10_000);
         vm.startPrank(naive);
         (, uint256 holdId) = bill.createHoldByPartition(
             bytes32(uint256(1)), IAtsHold.Hold(BILLS, block.timestamp + TERM + GRACE, address(repo), cheap, "")
         );
-        uint256 naiveRequest = repo.requestLoan(cheap, holdId, BILLS, PRINCIPAL, 100, TERM, 9000);
+        uint256 naiveRequest = repo.requestLoan(cheap, holdId, BILLS, 950_000, 440, TERM, 7500);
         vm.stopPrank();
-        uint256 naiveLoan = _fill(naiveRequest, cheap, 100);
-        uint256 agentLoan = _fill(_request(lender, PRINCIPAL, RATE, THRESHOLD), lender, RATE);
+        uint256 naiveLoan = _fill(naiveRequest, cheap, 440);
+        uint256 agentLoan = _fill(_request(lender, 950_000, 485, 7500), lender, 485);
         assertLt(repo.getLoan(naiveLoan).repoRateBps, repo.getLoan(agentLoan).repoRateBps);
+        assertEq(bill.balanceOf(naive), 1);
+        assertEq(bill.balanceOf(borrower), 1);
+        vm.prank(naive);
+        cash.transfer(stranger, 950_000);
+        vm.prank(borrower);
+        cash.transfer(stranger, 950_000);
+        assertEq(cash.balanceOf(naive), 10_000);
+        uint256 effective = block.timestamp + 10 * repo.secondsPerDay();
         vm.prank(cheap);
-        repo.scheduleMarginCall(naiveLoan, 9500, block.timestamp + NOTICE);
-        vm.expectRevert();
+        repo.scheduleMarginCall(naiveLoan, 8000, effective);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.NotLiquidatable.selector, 9500, THRESHOLD));
         repo.liquidate(naiveLoan);
-        vm.warp(block.timestamp + NOTICE);
+        vm.warp(effective);
         repo.liquidate(naiveLoan);
-        assertEq(bill.totalOwned(naive), 0);
+        assertEq(bill.totalOwned(naive), 1);
         assertEq(bill.totalOwned(cheap), BILLS);
-        vm.expectRevert();
+        vm.expectPartialRevert(OvernightRepo.NotLiquidatable.selector);
         repo.liquidate(agentLoan);
+        vm.warp(repo.getLoan(agentLoan).openedAt + (TERM - 1) * repo.secondsPerDay());
+        cash.mint(borrower, 1_000_000);
         _repay(agentLoan);
-        assertEq(bill.totalOwned(borrower), 100);
-        assertEq(bill.balanceOf(borrower), 100);
+        assertEq(bill.totalOwned(borrower), 11);
+        assertEq(bill.balanceOf(borrower), 11);
         assertEq(bill.totalOwned(lender), 0);
     }
 

@@ -16,7 +16,7 @@ const terms: LenderTerms = {
   resolver: other,
   hederaAccountId: "0.0.1234",
   lendingContract: market,
-  rateBps: 300,
+  rateBps: 440,
   haircutBps: 200,
   liquidationThresholdBps: 9_900,
   maxPrincipalCents: 2_000_000n,
@@ -85,7 +85,7 @@ test("a matching lender becomes an offer with chain terms and assessment", async
   assert.deepEqual(loaded.offers[0].records, {
     market,
     lender,
-    rateBps: 300n,
+    rateBps: 440n,
     haircutBps: 200n,
     liquidationThresholdBps: 9_900n,
     maxPrincipal: 2_000_000n,
