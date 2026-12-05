@@ -155,6 +155,82 @@ go was given, and no real transaction was signed or broadcast. All account and
 market tests use injected local ledgers. The ENS test writes target local Anvil
 forks only. No forbidden file was inspected by the assistant.
 
+## 2026-12-05 — Task 5: HCS audit, orchestration and scenarios
+
+Built the production native HCS adapter, immutable logical event delivery,
+owner-only durable outbox/full-evidence journal, Mirror reader, coordinator and
+three executable scenario flows. Full preimages retain exact public notices,
+validated policy observations, decisions, signing evidence and receipt outcomes.
+Provider diagnostics are classified before capture, and unexpected runtime
+fields are rejected before the first durable snapshot. Public records commit the
+SHA-256 digest and preserve successful, reverted and pending receipt status.
+
+Every physical message is at most 1,024 UTF-8 bytes. Oversized projections use
+lossless base64 fragments with identity and digest checks. Matching physical
+copies collapse into one logical record; conflicting copies fail closed. The
+finite reader budget supports the requested count at the writer's maximum 512
+parts, plus one full physical duplicate per record and an extra page. Excess
+duplicates, missing parts or budget exhaustion produce explicit errors rather
+than apparently complete history. Native IDs are persisted before transmission,
+with the actual valid-start boundary respected. Expired unconfirmed native
+attempts can retry the same logical bytes under a new ID; this never repeats an
+EVM financial action. Late receipts remain recorded, and late duplicate topic
+creation cannot change the pinned canonical topic.
+
+The installed SDK 2.80.0 source was checked. Submissions use explicit IDs,
+regeneration disabled, maxChunks(1), and the response's receipt query directly,
+avoiding the convenience receipt method that can re-execute a transaction.
+An offline test intercepts the real SDK transaction builders before freeze,
+signing or network execution, checking those fields and the exact UTF-8 payload.
+
+The coordinator flushes audit evidence before action, persists the bound intent,
+acknowledges its decision, then re-observes and compares the complete action and
+refinance debt. Active financial intents recover from saved evidence before a
+fresh observation. Cancellation is distinct from completion. Guardian approval
+and lender fill preserve their separate pre-signing evidence, with approval
+acknowledged on HCS before fill. Reserve checks use the actual request hold and
+only a pinned, verified releasable old hold. Public approval/settlement records
+show the validating verdict and distinguish actual free from already-held bills.
+Terminal guardian failures release the actor lock and replay their immutable
+result without another HCS event. Corrected no-send scenario phases can acquire
+fresh durable attempts without repeating completed financial work.
+
+The trap, guardian/refinance and thin-slice tests run the real pure policy and
+coordinator against simulated market state and contract arithmetic. Both opening
+and par prices are covered. Payroll and inflow plans change only after confirmed
+financial receipts; their original chain-clock anchor survives restart. Public
+topic, audit-message and cash-plan readers create no signing client or state.
+
+All seven independent cold findings received red regressions before fixes.
+Details: `prompts/task5-cold-review.md` and `reviews/task5-cold-review.md`.
+Re-review additionally traced foreign recovery through monetary, wait and refuse
+ticks, including a live pending request. The original operation's identity is
+checkpointed before cleanup; its persisted receipt evidence survives process
+loss before the runner saves its outcome. A new tick cannot claim the old
+request or credit. Unlabelled passive waits retain once-only receipt deltas.
+Verified no-send guard failures can acquire a fresh scenario attempt.
+The initial full gate also caught three service lint warnings missed by Next's
+default directories; unused imports were removed and the audit test now asserts
+its sequence and consensus timestamp. Explicit service lint subsequently passed.
+
+Final independent verdict: APPROVE. Main types, Next lint and explicit service
+ESLint passed; **188/188 web tests**, with no skips. ENS types and **31/31 tests**
+passed on fork block **12275029** (53 local transactions, 12,297,971 gas; Anvil
+36484 stopped at teardown). Isolated Forge build/tests: **142 passed**, zero
+failures, one existing Hedera-only skip. Final web-only refinements did not
+change ENS or Solidity source. Diff checks passed. Node 24.22.3 and Forge 1.7.1.
+
+Plan corrections: HCS transport needs at-least-once physical delivery with logical
+deduplication, not a permanent quarantine of an expired unconfirmed native ID.
+Financial effects retain strict operation identity. Separate validated journals,
+receipt status, read-only projections and old-hold proof are required for safe
+integration; an intent is not evidence of a payment or a completed borrowing.
+
+Unverified: real HCS consensus/Mirror behavior, actual ATS/HTS integration,
+model extraction quality, funded reset timing and network latency. No owner go
+for real-network signing has been supplied. All SDK, ledger and scenario tests
+remain offline; ENS writes in the test suite target local forks only.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,

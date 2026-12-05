@@ -36,8 +36,10 @@ import {
 
 export type { Context } from "./ledger";
 export type { Actor, Role, CashPlan } from "./params";
+export type RecoveryCheckpoint = { source?: string; beforeRecovery: (source: string) => void };
 export type Execution = {
   transactionIds: string[];
+  recoveryOf?: string;
   failedTransactionIds?: string[];
   pendingRequestId?: bigint;
   recovered?: boolean;
@@ -60,6 +62,7 @@ export type PendingRequest = {
   requestId: bigint;
   principal: bigint;
   oldLoanId: bigint | null;
+  oldHold: { id: bigint; amount: bigint; expiresAt: bigint } | null;
   lender: Address;
   collateral: bigint;
   rateBps: bigint;
@@ -72,7 +75,7 @@ export type CheckPendingRequest = (request: PendingRequest) => Promise<void>;
 export interface MarketPort {
   chainNow(): Promise<bigint>;
   observe(actor: Actor, offers: readonly LenderOffer[], plan: CashPlan): Promise<PolicyInput>;
-  execute(actor: Actor, action: Action, operationId: string): Promise<Execution>;
+  execute(actor: Actor, action: Action, operationId: string, recovery?: RecoveryCheckpoint): Promise<Execution>;
   execute(actor: Actor, action: Extract<Action, { type: "wait" | "refuse" }>): Promise<Execution>;
   operationStatus(actor: Actor, operationId: string): OperationStatus;
   approveRequest(requestId: bigint, beforeApproval?: CheckPendingRequest): Promise<string>;
@@ -229,6 +232,7 @@ export function createMarket(ctx: Context): MarketPort {
     const failedTransactionIds = hashes(ctx, root, "reverted");
     return { transactionIds: hashes(ctx, root), ...(failedTransactionIds.length ? { failedTransactionIds } : {}) };
   }
+  const recoveryEvidence = (owner: string) => evidence(owner.startsWith("orphan/") ? owner : prefix(owner));
   function closeOperation(id: string, status: "complete" | "cancelled") {
     const op = ctx.store.operations[id];
     if (op) op.status = status;
@@ -361,8 +365,35 @@ export function createMarket(ctx: Context): MarketPort {
       !isAddressEqual(h[3], r.lender)
     )
       throw new UnfillableRequest("The pending request no longer has its verified hold for the full term and grace.");
+    let oldHold: PendingRequest["oldHold"] = null;
+    if (flow.oldLoanId !== null) {
+      const old = await loan(BigInt(flow.oldLoanId), head.number);
+      if (
+        old.state === 1 &&
+        old.holdId !== holdId &&
+        isAddressEqual(old.borrower, r.borrower) &&
+        old.holdExpiry >= head.timestamp
+      ) {
+        const held = await view<HoldResult>(
+          ledger,
+          ctx.desk.bill.address,
+          billAbi,
+          "getHoldForByPartition",
+          [identifier(actor, old.holdId)],
+          head.number,
+        );
+        if (
+          held[0] === old.collateral &&
+          held[1] === old.holdExpiry &&
+          isAddressEqual(held[2], requiredMarket(ctx)) &&
+          isAddressEqual(held[3], old.lender)
+        )
+          oldHold = { id: old.holdId, amount: held[0], expiresAt: held[1] };
+      }
+    }
     return {
       actor,
+      oldHold,
       requestId: rid,
       principal: r.principal,
       oldLoanId: flow.oldLoanId === null ? null : BigInt(flow.oldLoanId),
@@ -809,29 +840,53 @@ export function createMarket(ctx: Context): MarketPort {
     const s = ctx.store.loans[actor];
     return Boolean(s.opening || s.holdId !== null || s.requestId !== null);
   };
-  async function executeAction(actor: Actor, action: Action, operationId?: string): Promise<Execution> {
+  async function executeAction(
+    actor: Actor,
+    action: Action,
+    operationId?: string,
+    recovery?: RecoveryCheckpoint,
+  ): Promise<Execution> {
     const s = ctx.store.loans[actor];
-    if (action.type === "wait" || action.type === "refuse") {
-      if (!inFlight(actor) && !s.adjustment) return { transactionIds: [] };
-      await ledger.guard();
-      return inFlight(actor) ? recoverOpening(actor) : recoverAdjustment(actor, s.adjustment!);
+    const passive = action.type === "wait" || action.type === "refuse";
+    const op = passive ? null : { id: operationKey(actor, operationId), binding: actionBinding(action) };
+    // An unlabelled wait is the owner operation's existing recovery entry point.
+    const requested = op?.id ?? (recovery ? operationKey(actor, operationId) : undefined);
+    const prior = inFlight(actor)
+      ? (s.opening?.id ?? "orphan/" + actor + "/" + (s.holdId ?? s.requestId))
+      : s.adjustment?.id;
+    const source = recovery?.source;
+    if (
+      source &&
+      (source === requested ||
+        !["decision/", "payable/", "orphan/"].some(prefix => source.startsWith(prefix + actor + "/")))
+    )
+      throw Error("Invalid prior recovery source for this decision.");
+    if (source && source !== prior) {
+      return { ...recoveryEvidence(source), recovered: true, recoveryOf: source };
     }
-    const op = { id: operationKey(actor, operationId), binding: actionBinding(action) };
-    const saved = ctx.store.operations[op.id];
-    if (saved) {
+    const saved = op ? ctx.store.operations[op.id] : undefined;
+    if (op && saved) {
       if (saved.binding !== op.binding) throw new Error("The operation ID is bound to a different action.");
-      if (saved.status !== "active") return { ...evidence(prefix(op.id)), recovered: true };
+      if (!source && saved.status !== "active") return { ...evidence(prefix(op.id)), recovered: true };
     }
+    if (passive && !prior) return { transactionIds: [] };
     await ledger.guard();
-    if (inFlight(actor)) {
-      const original = s.opening?.id === op.id;
-      const result = await recoverOpening(actor);
-      return original ? { ...result, ...evidence(prefix(op.id)) } : result;
+    const foreign = prior !== undefined && requested !== undefined && requested !== prior;
+    if (prior && (passive || foreign)) {
+      if (foreign && !source) recovery?.beforeRecovery(prior);
+      try {
+        const result = inFlight(actor) ? await recoverOpening(actor) : await recoverAdjustment(actor, s.adjustment!);
+        return foreign ? { ...result, ...recoveryEvidence(prior), recovered: true, recoveryOf: prior } : result;
+      } catch (error) {
+        if (!foreign) throw error;
+        const result = partial(error, recoveryEvidence(prior));
+        result.recoveryOf = prior;
+        throw result;
+      }
     }
-    if (s.adjustment)
-      return s.adjustment.id === op.id
-        ? { ...(await adjust(actor, s.adjustment)), recovered: true }
-        : recoverAdjustment(actor, s.adjustment);
+    if (passive || !op) return { transactionIds: [] };
+    if (inFlight(actor)) return { ...(await recoverOpening(actor)), ...evidence(prefix(op.id)) };
+    if (s.adjustment) return { ...(await adjust(actor, s.adjustment)), recovered: true };
     if (saved) throw new Error("The active operation has no recoverable journal entry.");
     switch (action.type) {
       case "borrow":
@@ -871,8 +926,8 @@ export function createMarket(ctx: Context): MarketPort {
     chainNow: async () => (await ledger.block()).timestamp,
     observe,
     operationStatus: (actor, id) => ctx.store.operations[operationKey(actor, id)]?.status ?? "unseen",
-    execute: (actor: Actor, action: Action, operationId?: string) =>
-      sequence(ctx.store, () => executeAction(actor, action, operationId)),
+    execute: (actor: Actor, action: Action, operationId?: string, recovery?: RecoveryCheckpoint) =>
+      sequence(ctx.store, () => executeAction(actor, action, operationId, recovery)),
     approveRequest: (rid, beforeApproval) =>
       sequence(ctx.store, async () => {
         const memo = approvalMemo(rid),

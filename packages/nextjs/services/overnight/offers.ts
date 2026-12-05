@@ -1,6 +1,7 @@
 import type { DiscoveryResult } from "../../../ens/src/index";
 import { cashAbi } from "../repo/abi";
 import { getPublicClient } from "../repo/clients";
+import { safeDiscoveryRejection } from "./discovery-reasons";
 import type { Ledger } from "./ledger";
 import type { NoticeCache } from "./notices";
 import type { LenderOffer } from "./types";
@@ -62,7 +63,7 @@ export async function loadOffers(
     throw new Error("Cash decimals must be an integer from 2 to 8.");
   if (!isAddress(market) || BigInt(market) === 0n) throw new Error("Market address is invalid.");
   const result = await sources.discover(parent);
-  const loaded: LoadedOffers = { offers: [], rejected: result.rejected, notices: {} };
+  const loaded: LoadedOffers = { offers: [], rejected: result.rejected.map(safeDiscoveryRejection), notices: {} };
   for (const lender of result.lenders) {
     let chain: LenderOffer["chain"];
     try {

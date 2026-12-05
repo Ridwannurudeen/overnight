@@ -1,0 +1,231 @@
+import { journal } from "./journal";
+import { type Actor, type CashPlan, DEMO, cashPlan } from "./params";
+import type { PolicyInput } from "./types";
+import { randomUUID } from "node:crypto";
+import type { Address } from "viem";
+import { z } from "zod/v4";
+
+const actor = z.enum(["agent", "bot"]),
+  addr = z.custom<Address>(v => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v));
+const hash = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
+const textInt = z.string().regex(/^-?(?:0|[1-9]\d*)$/),
+  integer = z.union([textInt, z.bigint()]).transform(BigInt);
+const threshold = z.strictObject({ thresholdBps: integer, effectiveAt: integer });
+const assessment = z.union([
+  z.strictObject({
+    status: z.literal("assessed"),
+    confidenceBps: z.number(),
+    avoid: z.boolean(),
+    reason: z.string(),
+    rateBps: integer.nullable(),
+    marginCalls: z.array(threshold),
+  }),
+  z.strictObject({ status: z.enum(["refused", "parse-error"]), reason: z.string() }),
+]);
+const terms = z.strictObject({
+  market: addr,
+  lender: addr,
+  rateBps: integer,
+  haircutBps: integer,
+  liquidationThresholdBps: integer,
+  maxPrincipal: integer,
+  maxTermDays: integer,
+});
+const offer = z.strictObject({
+  name: z.string(),
+  resolvedLender: addr.nullable(),
+  records: terms.nullable(),
+  chain: z
+    .strictObject({
+      market: addr,
+      lender: addr,
+      published: z.boolean(),
+      haircutBps: integer,
+      liquidationThresholdBps: integer,
+      availableCash: integer,
+    })
+    .nullable(),
+  assessment,
+});
+const loan = z.strictObject({
+  id: integer,
+  lender: addr,
+  collateral: integer,
+  principal: integer,
+  rateBps: integer,
+  openedAt: integer,
+  termDays: integer,
+  accrued: integer,
+  accruedDay: integer,
+  liquidationThresholdBps: integer,
+  pendingThreshold: threshold.nullable(),
+  assessment,
+});
+const inputSchema = z.strictObject({
+  now: integer,
+  market: addr,
+  borrower: addr,
+  secondsPerDay: integer,
+  cashScale: integer,
+  price: z.strictObject({ value8: integer, updatedAt: integer, maxAge: integer }),
+  cash: integer,
+  payables: z.array(z.strictObject({ id: z.string(), amount: integer, dueAt: integer })),
+  cashBuffer: integer,
+  nextInflow: z.strictObject({ amount: integer, at: integer }).nullable(),
+  freeBills: integer,
+  reserveBills: integer,
+  safetyMarginBps: integer,
+  outstandingPrincipal: integer,
+  mandate: z.strictObject({
+    guardian: addr.nullable(),
+    allowedLenders: z.array(addr),
+    principalCap: integer,
+    maxRateBps: integer,
+    approvalAbove: integer,
+  }),
+  offers: z.array(offer),
+  loan: loan.nullable(),
+});
+export function savedInput(raw: unknown): PolicyInput {
+  return inputSchema.parse(raw);
+}
+export const resultSchema = z.strictObject({
+  reason: z.string(),
+  failureReason: z.string().optional(),
+  notStarted: z.boolean().optional(),
+  recoveryOf: z.string().optional(),
+  priorRequest: textInt.optional(),
+  tx: z.array(hash),
+  reverted: z.array(hash),
+  pending: hash.nullable(),
+  request: textInt.nullable(),
+  recovered: z.boolean(),
+  error: z.boolean(),
+});
+export type Outcome = z.infer<typeof resultSchema>;
+const requirement = z.strictObject({
+  type: z.enum(["borrow", "request-approval", "repay", "refuse", "wait"]),
+  lender: addr.optional(),
+  trap: z.strictObject({ lender: addr, notice: z.string(), threshold: textInt, at: textInt }).optional(),
+});
+export type ScenarioRequirement = z.infer<typeof requirement>;
+const job = z.strictObject({
+  actor,
+  requirement: requirement.nullable(),
+  recoverySource: z.string().optional(),
+  first: z.string(),
+  verified: z.string().nullable(),
+  outcome: resultSchema.nullable(),
+  done: z.boolean(),
+  attempt: z.number().int().nonnegative(),
+});
+const guardian = z.strictObject({
+  source: z.string(),
+  actor,
+  approvalEvidence: z.string().nullable(),
+  fillEvidence: z.string().nullable(),
+  approvalHash: hash.nullable(),
+  approvalFailure: resultSchema.nullable(),
+  approvedLogged: z.boolean(),
+  complete: z.boolean(),
+  attempt: z.number().int().nonnegative(),
+  outcome: resultSchema.nullable(),
+});
+const cashEvent = z.strictObject({ id: z.string(), amount: textInt, dueAt: textInt, hash: hash.nullable() });
+const actorPlan = z.strictObject({ bills: z.array(cashEvent), inflow: cashEvent });
+const mode = z.enum(["slice", "trap", "guardian"]);
+export type ScenarioKind = z.infer<typeof mode>;
+const scenario = z.strictObject({
+  id: z.string(),
+  kind: mode,
+  start: textInt,
+  done: z.boolean(),
+  actors: z.strictObject({ agent: actorPlan, bot: actorPlan }),
+});
+const command = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("pay"), amount: textInt, billId: z.string() }),
+  z.strictObject({ kind: z.literal("inflow"), amount: textInt }),
+  z.strictObject({ kind: z.literal("mandate"), amount: textInt }),
+  z.strictObject({ kind: z.literal("margin"), loanId: textInt, threshold: textInt, effective: textInt }),
+  z.strictObject({ kind: z.literal("liquidate"), loanId: textInt }),
+]);
+export type ScenarioCommand = z.infer<typeof command>;
+const step = z.strictObject({
+  actor,
+  name: z.string(),
+  command,
+  snapshot: z.string(),
+  hash: hash.nullable(),
+  failure: resultSchema.nullable(),
+  attempt: z.number().int().nonnegative(),
+  done: z.boolean(),
+});
+const schema = z.strictObject({
+  v: z.literal(1),
+  active: z.string().nullable(),
+  guardianActive: z.string().nullable(),
+  activeStep: z.string().nullable(),
+  jobs: z.record(z.string(), job),
+  requests: z.record(z.string(), guardian),
+  steps: z.record(z.string(), step),
+  scenario: scenario.nullable(),
+});
+export const RUN_FILE = ".overnight-run.json";
+export function createScenarioState(file?: string) {
+  const db = journal(file, schema, () => ({
+    v: 1 as const,
+    active: null,
+    guardianActive: null,
+    activeStep: null,
+    jobs: {},
+    requests: {},
+    steps: {},
+    scenario: null,
+  }));
+  function start(kind: ScenarioKind, now: bigint, newRun = false) {
+    const previous = db.read().scenario;
+    if (previous && (!previous.done || !newRun)) {
+      if (previous.kind !== kind)
+        throw Error("Finish the existing " + previous.kind + " scenario before starting " + kind + ".");
+      return previous.id;
+    }
+    const id = randomUUID();
+    const base = cashPlan(now);
+    const plan = () => ({
+      bills: [
+        {
+          id: kind === "guardian" ? "first" : "payroll",
+          amount: String(kind === "guardian" ? DEMO.firstPayable : DEMO.payroll),
+          dueAt: String(base.payables[0].dueAt),
+          hash: null,
+        },
+      ],
+      inflow: { id: "inflow", amount: String(base.nextInflow!.amount), dueAt: String(base.nextInflow!.at), hash: null },
+    });
+    db.update(s => {
+      if (s.active || s.guardianActive || s.activeStep)
+        throw Error("Reconcile the active operation before starting another scenario.");
+      s.scenario = { id, kind, start: String(now), done: false, actors: { agent: plan(), bot: plan() } };
+    });
+    return id;
+  }
+  function plan(which: Actor): CashPlan {
+    const current = db.read().scenario;
+    if (!current) throw Error("No scenario cash plan is configured.");
+    const row = current.actors[which],
+      p = cashPlan(BigInt(current.start));
+    return {
+      ...p,
+      payables: row.bills
+        .filter(b => !b.hash)
+        .map(b => ({ id: b.id, amount: BigInt(b.amount), dueAt: BigInt(b.dueAt) })),
+      nextInflow: row.inflow.hash ? null : { at: BigInt(row.inflow.dueAt), amount: BigInt(row.inflow.amount) },
+    };
+  }
+  return { ...db, start, plan };
+}
+export type RunState = ReturnType<typeof createScenarioState>;
+export function readScenarioPlan(actor: Actor, file = RUN_FILE): CashPlan | null {
+  const state = createScenarioState(file);
+  return state.read().scenario ? state.plan(actor) : null;
+}

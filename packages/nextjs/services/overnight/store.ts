@@ -149,7 +149,7 @@ function caseSensitiveDirectory(path: string): boolean {
   return mode === "1";
 }
 
-function storePath(file: string) {
+export function storePath(file: string) {
   const path = resolve(file);
   const canonical =
     process.platform === "win32" && existsSync(path)

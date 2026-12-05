@@ -92,6 +92,7 @@ function failureName(name: string): string {
   return (match && marketErrors.get(match[1] as Hex)) || name;
 }
 export class MarketExecutionError extends Error {
+  recoveryOf?: string;
   transactionIds: string[] = [];
   failedTransactionIds: string[] = [];
   failedTransactionId?: Hex;

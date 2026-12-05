@@ -1,0 +1,455 @@
+import { createFakeScenario } from "./fakeMarket";
+import { approveAndResume, tick } from "./run";
+import { createScenarioState, runGuardian, runSlice, runTrap } from "./scenario";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+for (const price of [98_736_111_111n, 100_000_000_000n]) {
+  test("trap liquidation at price " + price, async () => {
+    const x = createFakeScenario(price, "trap");
+    const result = await runTrap(x.deps);
+    assert.equal(result.bot.decision.action.type, "borrow");
+    assert.equal(result.agent.decision.action.type, "borrow");
+    assert.equal(result.bot.decision.verdicts.find(v => v.name.startsWith("alpha"))?.reason, "eligible");
+    assert.equal(
+      result.agent.decision.verdicts.find(v => v.name.startsWith("alpha"))?.reason,
+      "insufficient-collateral",
+    );
+    assert.equal(result.agent.decision.verdicts.find(v => v.name.startsWith("gamma"))?.reason, "haircut-mismatch");
+    assert.equal(x.market.position("bot")?.state, "liquidated");
+    assert.equal(x.market.position("agent")?.state, "open");
+    assert.equal(result.safe.decision.reason, "loan-safe");
+  });
+  test("guardian refinance and early repayment at " + price, async () => {
+    const x = createFakeScenario(price, "guardian");
+    const r = await runGuardian(x.deps);
+    assert.equal(r.replacement.decision.action.type, "request-approval");
+    if (r.replacement.decision.action.type !== "request-approval") assert.fail();
+    assert.equal(r.replacement.decision.action.quote.principal, 600033n);
+    assert.equal(r.replacement.decision.action.quote.collateral, 7n);
+    assert.equal(r.repaid.decision.reason, "early-repayment");
+    assert.equal(x.market.position("agent")?.state, "repaid");
+    assert.equal(x.market.free("agent"), 12n);
+  });
+}
+test("a thin slice repays after confirmed inflow while protecting unpaid payroll", async () => {
+  const x = createFakeScenario(100_000_000_000n, "slice");
+  const r = await runSlice(x.deps);
+  assert.equal(r.opened.decision.action.type, "borrow");
+  assert.equal(r.repaid.decision.reason, "early-repayment");
+  assert.equal(x.deps.state.plan("agent").payables.length, 1);
+});
+test("an unacknowledged decision blocks both actors before any financial action", async () => {
+  const x = createFakeScenario(100_000_000_000n, "trap");
+  x.hcs.down(true);
+  await Promise.all([assert.rejects(tick("agent", x.deps)), assert.rejects(tick("bot", x.deps))]);
+  assert.equal(x.market.sends.length, 0);
+  x.hcs.down(false);
+  await tick("agent", x.deps);
+  assert.equal(x.market.position("agent")?.state, "open");
+});
+test("on revalidation a changed price/amount with the same winning lender sends nothing", async () => {
+  const x = createFakeScenario(100_000_000_000n, "trap");
+  const plan = x.deps.plan;
+  let reads = 0;
+  x.deps.plan = actor => {
+    const p = plan(actor);
+    if (++reads === 2) p.cashBuffer += 1n;
+    return p;
+  };
+  const r = await tick("agent", x.deps);
+  assert.equal(r.decision.reason, "revalidation-changed");
+  assert.equal(x.market.sends.length, 0);
+});
+test("untrusted provider failures expose only safe names and the correct receipt status on Mirror", async () => {
+  const { MarketExecutionError } = await import("./ledger");
+  const x = createFakeScenario(100000000000n, "trap");
+  const sentinel = "provider-private-token-HELLO",
+    ok = "0x" + "1".repeat(64),
+    reverted = "0x" + "2".repeat(64),
+    pending = "0x" + "3".repeat(64);
+  x.market.execute = async () => {
+    const e = new MarketExecutionError("eth_call https://private.example/?key=" + sentinel);
+    e.transactionIds = [ok];
+    e.failedTransactionId = reverted as import("viem").Hex;
+    e.pendingTransactionId = pending as import("viem").Hex;
+    throw e;
+  };
+  await assert.rejects(tick("agent", x.deps));
+  const logs = await x.deps.audit.read(25);
+  assert(!JSON.stringify(logs).includes(sentinel));
+  const row = logs.find(r => r.event === "execution")!;
+  assert.deepEqual(row.receipts, [
+    [ok, "success"],
+    [reverted, "reverted"],
+    [pending, "pending"],
+  ]);
+});
+test("an approval consensus outage stops before lender fill and a retry reuses the guardian confirmation", async () => {
+  const x = createFakeScenario(100000000000n, "guardian");
+  x.market.limits.agent = 300000n;
+  const r = await tick("agent", x.deps, "needs-guardian");
+  assert(r.pendingRequestId);
+  assert.equal(x.market.position("agent"), null);
+  const write = x.deps.audit.write;
+  let once = true;
+  x.deps.audit.write = async (record, detail, id) => {
+    if (once && record.event === "approval") {
+      once = false;
+      x.hcs.down(true);
+    }
+    return write(record, detail, id);
+  };
+  await assert.rejects(approveAndResume(r.pendingRequestId, x.deps));
+  assert.equal(x.market.position("agent"), null);
+  assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, 1);
+  x.hcs.down(false);
+  await approveAndResume(r.pendingRequestId, x.deps);
+  await approveAndResume(r.pendingRequestId, x.deps);
+  assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, 1);
+  assert.equal(x.market.sends.filter(s => s.name === "fill").length, 1);
+  assert.equal((await x.deps.audit.read(25)).filter(s => s.event === "approval").length, 1);
+});
+test("recovery after guardian confirmation and before local outcome saves the real signing evidence", async () => {
+  const x = createFakeScenario(100000000000n, "guardian");
+  x.market.limits.agent = 300000n;
+  const r = await tick("agent", x.deps, "crash-guardian");
+  assert(r.pendingRequestId);
+  const real = x.state.update;
+  let interrupt = true;
+  x.deps.state = {
+    ...x.state,
+    update: fn =>
+      real(s => {
+        fn(s);
+        if (interrupt && s.requests[String(r.pendingRequestId)]?.approvalHash) {
+          interrupt = false;
+          throw Error("power lost");
+        }
+      }),
+  };
+  await assert.rejects(approveAndResume(r.pendingRequestId, x.deps), /power lost/);
+  assert.equal(x.market.position("agent"), null);
+  await approveAndResume(r.pendingRequestId, x.deps);
+  assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, 1);
+});
+for (const pass of [1, 2]) {
+  test("a changed trap announcement on decision pass " + pass + " stops before borrowing", async () => {
+    const x = createFakeScenario(100000000000n, "trap"),
+      offers = x.deps.offers;
+    let seen = 0;
+    x.deps.offers = async () => {
+      const result = await offers();
+      if (++seen === pass) result.notices["alpha.fixture.eth"] = "Different written notice.";
+      return result;
+    };
+    await assert.rejects(runTrap(x.deps));
+    assert.equal(x.market.sends.length, 0);
+  });
+  test("a different scenario winner on decision pass " + pass + " stops before borrowing", async () => {
+    const x = createFakeScenario(100000000000n, "trap"),
+      observe = x.market.observe.bind(x.market);
+    let seen = 0;
+    x.market.observe = async (...args) => {
+      const i = await observe(...args);
+      if (++seen === pass) i.offers.find(o => o.name.startsWith("beta"))!.records!.rateBps = 1n;
+      return i;
+    };
+    await assert.rejects(runTrap(x.deps));
+    assert.equal(x.market.sends.length, 0);
+  });
+}
+test("a persisted financial intent reconciles a mined fill before requiring another observed loan", async () => {
+  const x = createFakeScenario(100000000000n, "slice"),
+    mp = x.deps.market,
+    store = x.state.update;
+  let cut = true,
+    active = false;
+  x.deps.state = {
+    ...x.state,
+    update: fn =>
+      store(s => {
+        fn(s);
+        if (cut && s.jobs["lost-fill"]?.outcome) {
+          cut = false;
+          active = true;
+          throw Error("power loss");
+        }
+      }),
+  };
+  const observe = mp.observe.bind(mp),
+    execute = mp.execute.bind(mp),
+    status = mp.operationStatus.bind(mp);
+  mp.observe = async (...args) => {
+    assert.equal(active, false, "observer reached a filling loan");
+    return observe(...args);
+  };
+  mp.operationStatus = (actor, id) => (active ? "active" : status(actor, id));
+  mp.execute = async (actor, action, id?: string) => {
+    if (action.type === "wait" && !id) {
+      active = false;
+      return { transactionIds: [] };
+    }
+    return execute(actor, action, id!);
+  };
+  await assert.rejects(tick("agent", x.deps, "lost-fill"), /power loss/);
+  const r = await tick("agent", x.deps, "lost-fill");
+  assert.equal(r.recovered, true);
+  assert.equal(r.transactionIds.length, 4);
+  assert.equal(x.market.sends.filter(s => s.name === "fill").length, 1);
+});
+test("a day of old-loan interest between approval and fill preserves the unpaid new bill and blocks refinancing", async () => {
+  const x = createFakeScenario(100000000000n, "guardian"),
+    resume = x.market.resumeRequest.bind(x.market);
+  x.market.resumeRequest = async (id, validate) => {
+    x.market.now += 60n;
+    return resume(id, validate);
+  };
+  await assert.rejects(runGuardian(x.deps), /PendingRequestUnsafe/);
+  assert.equal(x.market.sends.filter(s => s.name === "fill").length, 1);
+  assert.equal(x.state.plan("agent").payables[0].amount, 200000n);
+  const request = Object.values(x.state.read().requests)[0];
+  assert(request.fillEvidence && request.approvalEvidence);
+  assert(
+    BigInt(JSON.parse(request.fillEvidence).decision.inputs.now) >
+      BigInt(JSON.parse(request.approvalEvidence).decision.inputs.now),
+  );
+  assert((await x.deps.audit.read(25)).some(r => r.reason === "PendingRequestUnsafe"));
+});
+test("a payroll receipt survives a crash before the coordinator save and is recovered before another actor's tick", async () => {
+  const { payScenarioBill } = await import("./scenario"),
+    x = createFakeScenario(100000000000n, "trap");
+  await tick("agent", x.deps, "fund-payroll");
+  const update = x.state.update;
+  let crash = true;
+  x.deps.state = {
+    ...x.state,
+    update: fn =>
+      update(s => {
+        fn(s);
+        if (crash && s.scenario!.actors.agent.bills[0].hash) {
+          crash = false;
+          throw Error("power loss");
+        }
+      }),
+  };
+  await assert.rejects(payScenarioBill(x.deps, "agent", "payroll"), /power loss/);
+  assert.equal(x.state.plan("agent").payables.length, 1);
+  await tick("bot", x.deps, "bot-after-payroll");
+  assert.equal(x.state.plan("agent").payables.length, 0);
+  assert.equal(x.market.sends.filter(s => s.name === "pay").length, 1);
+  assert((await x.deps.audit.read(25)).some(r => r.action === "pay-payroll" && r.tx.length === 1));
+});
+test("a failed payable stays unpaid and publishes structured receipt evidence before a retry", async () => {
+  const { payScenarioBill } = await import("./scenario"),
+    { MarketExecutionError } = await import("./ledger"),
+    x = createFakeScenario(100000000000n, "guardian");
+  const hash = ("0x" + "a".repeat(64)) as import("viem").Hex;
+  x.market.payBill = async () => {
+    const e = new MarketExecutionError("private transport details");
+    e.pendingTransactionId = hash;
+    throw e;
+  };
+  await assert.rejects(payScenarioBill(x.deps, "agent", "first"));
+  assert.equal(x.state.plan("agent").payables.length, 1);
+  const logs = await x.deps.audit.read(25);
+  assert(logs.some(r => r.receipts?.some(([h, s]) => h === hash && s === "pending")));
+});
+test("a new read-only handle sees a confirmed cash-plan change at the same anchor, and an absent state remains absent", async t => {
+  const { mkdtempSync, existsSync, readdirSync, unlinkSync, rmdirSync } = await import("node:fs"),
+    { join } = await import("node:path"),
+    { tmpdir } = await import("node:os");
+  const { readScenarioPlan } = await import("./run-state");
+  const dir = mkdtempSync(join(tmpdir(), "overnight-plan-"));
+  t.after(() => {
+    for (const f of readdirSync(dir)) unlinkSync(join(dir, f));
+    rmdirSync(dir);
+  });
+  const file = join(dir, "state.json");
+  assert.equal(readScenarioPlan("bot", file), null);
+  assert.equal(existsSync(file), false);
+  const s = createScenarioState(file),
+    id = s.start("trap", 1000n);
+  assert.equal(s.start("trap", 9999n), id);
+  assert.equal(readScenarioPlan("agent", file)!.payables[0].dueAt, 1060n);
+  const planned = s.plan("agent").nextInflow!.at;
+  s.update(d => {
+    d.scenario!.actors.agent.bills[0].hash = "0x" + "1".repeat(64);
+  });
+  assert.equal(readScenarioPlan("agent", file)!.payables.length, 0);
+  assert.equal(readScenarioPlan("bot", file)!.payables.length, 1);
+  assert.equal(readScenarioPlan("agent", file)!.nextInflow!.at, planned);
+});
+test("an interrupted decision ID cannot be claimed by the other actor", async () => {
+  const x = createFakeScenario(100000000000n, "trap");
+  x.hcs.down(true);
+  await assert.rejects(tick("agent", x.deps, "same-id"));
+  x.hcs.down(false);
+  await assert.rejects(tick("bot", x.deps, "same-id"), /another actor/);
+  assert.equal(x.market.sends.length, 0);
+  await tick("agent", x.deps, "same-id");
+  assert.equal(x.market.sends.filter(s => s.name === "fill").length, 1);
+});
+test("a crash after observing a changed action never makes the changed action the original intent", async () => {
+  const x = createFakeScenario(100000000000n, "trap"),
+    update = x.state.update,
+    plan = x.deps.plan;
+  let pass = 0,
+    crash = true;
+  x.deps.plan = a => {
+    const p = plan(a);
+    if (++pass > 1) p.cashBuffer += 1n;
+    return p;
+  };
+  x.deps.state = {
+    ...x.state,
+    update: fn => {
+      update(fn);
+      if (crash && x.state.read().jobs["change"]?.verified) {
+        crash = false;
+        throw Error("power loss");
+      }
+    },
+  };
+  await assert.rejects(tick("agent", x.deps, "change"), /power loss/);
+  const r = await tick("agent", x.deps, "change");
+  assert.equal(r.decision.reason, "revalidation-changed");
+  assert.equal(x.market.sends.length, 0);
+});
+test("approval evidence binds its exact live hold and the policy decision with only that collateral returned", async () => {
+  const x = createFakeScenario(100000000000n, "guardian");
+  x.market.limits.agent = 300000n;
+  const r = await tick("agent", x.deps, "held-budget");
+  assert(r.pendingRequestId);
+  await approveAndResume(r.pendingRequestId, x.deps);
+  const m = x.state.read().requests[String(r.pendingRequestId)];
+  for (const snap of [m.approvalEvidence, m.fillEvidence]) {
+    assert(snap);
+    const evidence = JSON.parse(snap);
+    assert.equal(evidence.pending.requestId, String(r.pendingRequestId));
+    assert.equal(
+      evidence.decisionWithHold.inputs.freeBills,
+      String(BigInt(evidence.decision.inputs.freeBills) + BigInt(evidence.pending.collateral)),
+    );
+    assert.equal(evidence.decisionWithHold.action.quote.principal, evidence.pending.principal);
+    assert.equal(evidence.proposalId, "held-budget");
+  }
+});
+test("public rejected-lender verdicts retain verified record errors and omit arbitrary discovery-provider text", async () => {
+  const x = createFakeScenario(100000000000n, "trap"),
+    offers = x.deps.offers;
+  x.deps.offers = async () => ({
+    ...(await offers()),
+    rejected: [
+      { name: "lost.fixture.eth", reason: "https://rpc.example?api_key=discovery-private-sentinel" },
+      { name: "bad.fixture.eth", reason: "Missing required text record: notice" },
+    ],
+  });
+  await tick("agent", x.deps);
+  const rows = await x.deps.audit.read(25);
+  assert(!JSON.stringify(rows).includes("discovery-private-sentinel"));
+  assert(rows[0].verdicts.some(([n, r]) => n === "bad.fixture.eth" && r === "Missing required text record: notice"));
+});
+test("discovery transport details never enter either durable journal", async t => {
+  const { createAudit } = await import("./audit"),
+    { readPrivateFile } = await import("../../../ens/src/private-file");
+  const { mkdtempSync, readdirSync, unlinkSync, rmdirSync } = await import("node:fs"),
+    { join } = await import("node:path"),
+    { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "overnight-discovery-"));
+  t.after(() => {
+    for (const name of readdirSync(dir)) unlinkSync(join(dir, name));
+    rmdirSync(dir);
+  });
+  const runFile = join(dir, "run.json"),
+    logFile = join(dir, "log.json"),
+    x = createFakeScenario(100000000000n, "slice");
+  x.deps.state = createScenarioState(runFile);
+  x.deps.state.start("slice", x.market.start);
+  x.deps.audit = createAudit({ file: logFile, transport: x.hcs.port, fetcher: x.hcs.fetcher });
+  const offers = x.deps.offers,
+    token = "discovery-secret-fixture",
+    genuine = "Genuine public notice 界.";
+  x.deps.offers = async () => {
+    const result = await offers();
+    result.notices["beta.fixture.eth"] = genuine;
+    result.rejected = [{ name: "bad.fixture.eth", reason: "request https://rpc.example/?token=" + token }];
+    return result;
+  };
+  await tick("agent", x.deps);
+  for (const f of [runFile, logFile]) {
+    const source = readPrivateFile(f);
+    assert(!source.includes(token));
+    assert(source.includes(genuine));
+    assert(source.includes("bad.fixture.eth"));
+    assert(source.includes("discovery-rejected"));
+  }
+  assert(!JSON.stringify(await x.deps.audit.read(25)).includes(token));
+});
+for (const stage of ["approval", "fill"] as const)
+  test("an immutable overcollateralized request cannot breach the actual reserve at " + stage, async () => {
+    const x = createFakeScenario(100000000000n, "guardian");
+    x.market.limits.agent = 300000n;
+    const r = await tick("agent", x.deps, "reserve-" + stage);
+    assert(r.pendingRequestId);
+    let changed = stage === "approval";
+    const observe = x.market.observe.bind(x.market),
+      resume = x.market.resumeRequest.bind(x.market);
+    x.market.observe = async (...args) => {
+      const input = await observe(...args);
+      if (changed) {
+        input.price.value8 = 110000000000n;
+        input.reserveBills = 8n;
+      }
+      return input;
+    };
+    x.market.resumeRequest = async (...args) => {
+      changed = true;
+      return resume(...args);
+    };
+    await assert.rejects(approveAndResume(r.pendingRequestId, x.deps), /PendingRequestUnsafe/);
+    assert.equal(x.market.sends.filter(s => s.name === "guardian-approve").length, stage === "approval" ? 0 : 1);
+    assert.equal(x.market.sends.filter(s => s.name === "fill").length, 0);
+  });
+test("a corrected trap notice gets a fresh decision ID while a completed phase is never reborrowed", async () => {
+  const x = createFakeScenario(100000000000n, "trap"),
+    source = x.deps.offers;
+  let wrong = true;
+  x.deps.offers = async () => {
+    const result = await source();
+    if (wrong) result.notices["alpha.fixture.eth"] = "not the written notice";
+    return result;
+  };
+  await assert.rejects(runTrap(x.deps));
+  assert.equal(x.market.sends.length, 0);
+  wrong = false;
+  await runTrap(x.deps);
+  const count = x.market.sends.length;
+  await runTrap(x.deps);
+  assert.equal(x.market.sends.length, count);
+  const jobs = Object.values(x.state.read().jobs);
+  assert(jobs.some(j => j.outcome?.reason === "scenario-precondition"));
+  assert.equal(x.market.sends.filter(s => s.name === "fill").length, 2);
+});
+test("an observation with a runtime-only private field is rejected before its first durable intent", async () => {
+  const x = createFakeScenario(100000000000n, "slice"),
+    observe = x.market.observe.bind(x.market),
+    marker = "fixture-sensitive-unexpected-field";
+  x.market.observe = async (...args) => ({ ...(await observe(...args)), providerContext: { token: marker } });
+  await assert.rejects(tick("agent", x.deps));
+  assert.equal(JSON.stringify(x.state.read()).includes(marker), false);
+  assert.equal(Object.keys(x.state.read().jobs).length, 0);
+  assert.equal(x.hcs.rows.length, 0);
+});
+test("guardian and lender Mirror rows show the validating verdict with actual free and held bills", async () => {
+  const x = createFakeScenario(100000000000n, "guardian");
+  await runGuardian(x.deps);
+  const records = await x.deps.audit.read(25),
+    entries = records.filter(r => r.reason === "guardian-approved" || r.reason === "guardian-request-settled");
+  assert.equal(entries.length, 2);
+  for (const record of entries) {
+    assert.equal(record.inputs.freeBills, "0");
+    assert.equal(record.inputs.heldBills, "7");
+    assert(record.verdicts.some(([n, v]) => n.startsWith("alpha") && v === "eligible"));
+  }
+});

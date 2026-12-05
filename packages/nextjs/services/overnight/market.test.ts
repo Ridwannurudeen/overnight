@@ -41,6 +41,7 @@ type Request = {
   approved: boolean;
 };
 type Loan = {
+  holdExpiry: bigint;
   borrower: Address;
   lender: Address;
   holdId: bigint;
@@ -231,6 +232,7 @@ async function fixture() {
             r.state = 2;
             allowances.set(signer, (allowances.get(signer) ?? 0n) - r.principal);
             loans.set(lid, {
+              holdExpiry: holds.get(r.holdId)!.expirationTimestamp,
               borrower: r.borrower,
               lender: r.lender,
               holdId: r.holdId,
@@ -622,6 +624,7 @@ test("a guardian and a lender independently recheck the immutable refinance befo
       actor: "agent",
       requestId: 2n,
       oldLoanId: 1n,
+      oldHold: { id: 1n, amount: 5n, expiresAt: 3700n },
       principal: 600_033n,
       lender: f.address("alpha"),
       collateral: 7n,
@@ -1106,3 +1109,388 @@ test("a restart before the first signature clears stale standalone intent on wai
   assert.equal(restarted.operationStatus("agent", "unsigned"), "cancelled");
   assert.equal(f.commands.length, count);
 });
+for (const fault of ["before hold signature", "reverted fill"] as const)
+  test("the coordinator treats a cancelled opening as cancelled after " + fault, async () => {
+    const { createFakeScenario } = await import("./fakeMarket"),
+      { tick } = await import("./run"),
+      { createMarket } = await import("./market"),
+      { runSlice } = await import("./scenario");
+    const f = await fixture(),
+      x = createFakeScenario(100000000000n, "slice"),
+      source = f.ledger.read,
+      send = f.ledger.send;
+    f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : source(...args));
+    const beta = f.address("beta"),
+      offer: LenderOffer = {
+        ...f.offer,
+        name: "beta.lenders.eth",
+        resolvedLender: beta,
+        records: { ...f.offer.records!, lender: beta },
+        chain: { ...f.offer.chain!, lender: beta },
+      };
+    x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Genuine." }, rejected: [] });
+    x.deps.lenderAddress = f.address;
+    x.deps.market = createMarket(f.ctx);
+    x.deps.plan = () => ({
+      ...plan,
+      payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
+      nextInflow: { at: 2740n, amount: 950000n },
+    });
+    const logical = x.state.read().scenario!.id + "/slice-open";
+    let stop = fault === "before hold signature";
+    f.ledger.send = async (cmd, checkpoint) => {
+      if (stop) {
+        stop = false;
+        throw Error("process ended before signing");
+      }
+      return send(cmd, checkpoint);
+    };
+    if (fault === "reverted fill") {
+      f.fail("fillRequest");
+      f.hide("fillRequest");
+    }
+    await assert.rejects(runSlice(x.deps));
+    assert.equal(f.market.operationStatus("agent", logical), "active");
+    f.reveal();
+    const r = await tick("agent", x.deps, logical, { type: "borrow", lender: beta });
+    assert.equal(r.status, "cancelled");
+    assert.equal(r.decision.action.type, "wait");
+    assert.equal(r.decision.reason, "operation-cancelled");
+    assert.equal(f.loans.size, 0);
+    const log = (await x.deps.audit.read(25)).find(e => e.reason === "operation-cancelled");
+    assert(log);
+    if (fault === "reverted fill") {
+      assert.deepEqual(r.failedTransactionIds, [hash(4)]);
+      assert(log.receipts?.some(([h, s]) => h === hash(4) && s === "reverted"));
+      assert(f.names().includes("cancelRequest"));
+    } else assert.equal(r.transactionIds.length, 0);
+    let received = false;
+    x.deps.transferInflow = async () => {
+      received = true;
+      f.cashBalance(2000000n);
+      return hash(200);
+    };
+    await runSlice(x.deps);
+    assert(received);
+    assert.equal(f.loans.size, 1);
+    assert.equal(f.loans.get(1n)?.state, 2);
+    await runSlice(x.deps);
+    assert.equal(f.loans.size, 1);
+  });
+test("a guardian refinance with its old loan liquidated during fill records one terminal failure and releases both actors", async () => {
+  const { createFakeScenario } = await import("./fakeMarket"),
+    { tick, approveAndResume } = await import("./run"),
+    { createMarket } = await import("./market");
+  const f = await fixture(),
+    x = createFakeScenario(100000000000n, "guardian"),
+    read = f.ledger.read;
+  await f.market.execute("agent", { type: "borrow", quote: { ...f.quote, principal: 400000n, collateral: 5n } });
+  f.clock(1060n);
+  f.ledger.read = async (...args) => {
+    if (args[2] === "mandates") return [f.address("guardian"), 2000000n, 1000n, 500000n];
+    if (args[0] === bill && args[2] === "balanceOf")
+      return 12n - [...f.holds.values()].reduce((n, h) => n + h.amount, 0n);
+    return read(...args);
+  };
+  x.deps.market = createMarket(f.ctx);
+  x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
+  x.deps.plan = actor =>
+    actor === "agent"
+      ? {
+          ...plan,
+          payables: [{ id: "new", amount: 200000n, dueAt: 1120n }],
+          nextInflow: { at: 2740n, amount: 950000n },
+        }
+      : plan;
+  const r = await tick("agent", x.deps, "guardian-terminal");
+  assert(r.pendingRequestId);
+  const id = r.pendingRequestId,
+    send = f.ledger.send;
+  f.ledger.send = async (cmd, checkpoint) => {
+    const receipt = await send(cmd, checkpoint);
+    if (cmd.kind === "call" && cmd.functionName === "fillRequest") f.loans.get(1n)!.state = 3;
+    return receipt;
+  };
+  await assert.rejects(approveAndResume(id, x.deps));
+  assert.equal(f.market.operationStatus("agent", "guardian-terminal"), "cancelled");
+  assert.equal(x.state.read().guardianActive, null);
+  const entries = x.hcs.rows.length;
+  await assert.rejects(approveAndResume(id, x.deps));
+  assert.equal(x.hcs.rows.length, entries);
+  assert.equal(x.state.read().requests[String(id)].complete, true);
+  assert((await x.deps.audit.read(25)).some(r => r.reason === "operation-cancelled" && r.tx.length > 0));
+  await tick("bot", x.deps);
+  assert.equal(x.state.read().guardianActive, null);
+});
+test("a refinance only credits the old loan's still-releasable hold at its pinned head", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: { ...f.quote, principal: 400000n, collateral: 5n } });
+  const proposal = await f.market.execute("agent", {
+    type: "request-approval",
+    proposed: "refinance",
+    loanId: 1n,
+    quote: { ...f.quote, principal: 600033n, collateral: 7n, requiresApproval: true },
+  });
+  assert(proposal.pendingRequestId);
+  const old = f.holds.get(1n)!;
+  old.escrow = f.address("beta");
+  await assert.rejects(
+    f.market.approveRequest(proposal.pendingRequestId, async p => {
+      assert.equal(p.oldHold, null);
+      throw Error("veto");
+    }),
+    /veto/,
+  );
+  old.escrow = marketAddress;
+  old.expirationTimestamp = 1000n;
+  await assert.rejects(
+    f.market.approveRequest(proposal.pendingRequestId, async p => {
+      assert.equal(p.oldHold, null);
+      throw Error("veto");
+    }),
+    /veto/,
+  );
+  assert.equal(f.names().includes("approveRequest"), false);
+});
+for (const old of ["cleanup", "pending guardian"] as const)
+  test("a fresh financial decision never claims a foreign " + old + " recovery", async () => {
+    const { createFakeScenario } = await import("./fakeMarket"),
+      { tick } = await import("./run"),
+      { createMarket } = await import("./market");
+    const f = await fixture(),
+      x = createFakeScenario(100000000000n, "guardian"),
+      read = f.ledger.read;
+    f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : read(...args));
+    const market = createMarket(f.ctx);
+    let oldRequest: bigint | undefined;
+    if (old === "cleanup") {
+      f.fail("requestLoan");
+      await assert.rejects(market.execute("agent", { type: "borrow", quote: f.quote }, "A"));
+    } else {
+      oldRequest = (
+        await market.execute(
+          "agent",
+          { type: "request-approval", proposed: "borrow", loanId: null, quote: { ...f.quote, requiresApproval: true } },
+          "A",
+        )
+      ).pendingRequestId;
+      assert(oldRequest);
+    }
+    x.deps.market = market;
+    x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
+    x.deps.plan = () => ({
+      ...plan,
+      payables: [{ id: "new", amount: 200000n, dueAt: 1060n }],
+      nextInflow: { at: 2740n, amount: 950000n },
+    });
+    if (old === "cleanup") {
+      const update = x.state.update;
+      let crash = true;
+      x.deps.state = {
+        ...x.state,
+        update: fn =>
+          update(s => {
+            fn(s);
+            if (crash && s.jobs.B?.outcome?.reason === "prior-operation-recovery") {
+              crash = false;
+              throw Error("power loss after old cleanup");
+            }
+          }),
+      };
+      await assert.rejects(tick("agent", x.deps, "B"), /power loss/);
+    }
+    const result = await tick("agent", x.deps, "B");
+    assert.equal(market.operationStatus("agent", "B"), "unseen");
+    assert.equal(result.status, "no-action");
+    assert.equal(result.decision.action.type, "wait");
+    assert.equal(result.pendingRequestId, undefined);
+    assert.equal(Object.keys(x.state.read().requests).length, 0);
+    assert.equal(f.loans.size, 0);
+    assert.equal(result.recoveryOf, "decision/agent/A");
+    const rec = (await x.deps.audit.read(25)).find(r => r.reason === "prior-operation-recovery");
+    assert(rec);
+    assert.equal(rec.action, "recover decision/agent/A");
+    if (old === "cleanup") {
+      assert(rec.tx.length > 0);
+      assert(rec.receipts?.some(([, s]) => s === "reverted"));
+    } else assert.equal(x.state.read().jobs.B.outcome?.priorRequest, String(oldRequest));
+  });
+test("a pre-signing network guard failure stays auditable and a resumed phase revalidates under a new operation ID", async () => {
+  const { createFakeScenario } = await import("./fakeMarket"),
+    { runSlice } = await import("./scenario"),
+    { createMarket } = await import("./market");
+  const f = await fixture(),
+    x = createFakeScenario(100000000000n, "slice"),
+    read = f.ledger.read,
+    beta = f.address("beta");
+  f.ledger.read = async (...args) => (args[0] === bill && args[2] === "balanceOf" ? 12n : read(...args));
+  const offer = {
+    ...f.offer,
+    name: "beta.lenders.eth",
+    resolvedLender: beta,
+    records: { ...f.offer.records!, lender: beta },
+    chain: { ...f.offer.chain!, lender: beta },
+  };
+  x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Current." }, rejected: [] });
+  x.deps.lenderAddress = f.address;
+  x.deps.market = createMarket(f.ctx);
+  x.deps.plan = () => ({
+    ...plan,
+    payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
+    nextInflow: { at: 2740n, amount: 950000n },
+  });
+  x.deps.transferInflow = async () => {
+    f.cashBalance(2000000n);
+    return hash(200);
+  };
+  const id = x.state.read().scenario!.id + "/slice-open",
+    guard = f.ledger.guard;
+  f.ledger.guard = async () => {
+    throw Error("network unavailable");
+  };
+  await assert.rejects(runSlice(x.deps));
+  assert.equal(f.commands.length, 0);
+  assert.equal(f.market.operationStatus("agent", id), "unseen");
+  assert.equal(x.state.read().jobs[id].outcome?.notStarted, true);
+  f.ledger.guard = guard;
+  await runSlice(x.deps);
+  assert.equal(f.loans.size, 1);
+  assert.equal(f.market.operationStatus("agent", id + "/retry-1"), "complete");
+  assert.equal(f.market.operationStatus("agent", id), "unseen");
+  await runSlice(x.deps);
+  assert.equal(f.loans.size, 1);
+  assert((await x.deps.audit.read(25)).some(r => r.reason === "MarketExecutionFailed"));
+});
+for (const action of ["wait", "refuse"] as const)
+  test(
+    "a new " +
+      action +
+      " tick checkpoints an older guardian cleanup before signing and recovers its exact receipts after a crash",
+    async () => {
+      const { createFakeScenario } = await import("./fakeMarket"),
+        { tick } = await import("./run"),
+        { createMarket } = await import("./market");
+      const f = await fixture(),
+        x = createFakeScenario(100000000000n, "guardian"),
+        read = f.ledger.read;
+      f.ledger.read = async (...args) =>
+        args[0] === bill && args[2] === "balanceOf"
+          ? 12n
+          : args[2] === "mandates"
+            ? [f.address("guardian"), 2000000n, 1000n, 500000n]
+            : read(...args);
+      x.deps.market = createMarket(f.ctx);
+      x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
+      x.deps.plan = () => ({
+        ...plan,
+        payables: [{ id: "payroll", amount: 900000n, dueAt: 1060n }],
+        nextInflow: { at: 2740n, amount: 950000n },
+      });
+      const old = await tick("agent", x.deps, "A");
+      assert(old.pendingRequestId);
+      f.clock(5000n);
+      x.deps.plan = () =>
+        action === "wait" ? plan : { ...plan, payables: [{ id: "new", amount: 200000n, dueAt: 5060n }] };
+      const update = x.state.update;
+      let crash = true;
+      x.deps.state = {
+        ...x.state,
+        update: fn =>
+          update(s => {
+            fn(s);
+            if (crash && s.jobs.B?.outcome) {
+              crash = false;
+              throw Error("power loss after old cleanup");
+            }
+          }),
+      };
+      await assert.rejects(tick("agent", x.deps, "B"), /power loss/);
+      assert.equal(x.state.read().jobs.B.recoverySource, "decision/agent/A");
+      assert.equal(f.market.operationStatus("agent", "A"), "cancelled");
+      const count = f.commands.length,
+        last = f.names().lastIndexOf("cancelRequest");
+      assert(last >= 0);
+      assert.equal(JSON.parse(x.state.read().jobs.B.first).decision.action.type, action);
+      const result = await tick("agent", x.deps, "B");
+      const records = await x.deps.audit.read(25),
+        row = records.find(r => r.reason === "prior-operation-recovery")!;
+      assert.equal(row.action, "recover decision/agent/A");
+      assert.deepEqual(row.tx, result.transactionIds);
+      assert(row.tx.includes(hash(last + 1)));
+      assert.equal(result.status, "no-action");
+      assert.equal(result.recoveryOf, "decision/agent/A");
+      assert.equal(f.market.operationStatus("agent", "B"), "unseen");
+      assert.equal(f.commands.length, count);
+      const memo = x.state.read().requests[String(old.pendingRequestId)];
+      assert.equal(memo.complete, true);
+      assert.equal(memo.outcome?.reason, "operation-cancelled");
+    },
+  );
+for (const method of ["approveRequest", "approve"] as const)
+  for (const reverted of [false, true])
+    test(
+      "named live guardian recovery replays its " +
+        method +
+        " " +
+        (reverted ? "revert" : "success") +
+        " receipt after an outcome-save crash",
+      async () => {
+        const { createFakeScenario } = await import("./fakeMarket"),
+          { tick } = await import("./run"),
+          { createMarket } = await import("./market");
+        const f = await fixture(),
+          x = createFakeScenario(100000000000n, "guardian"),
+          market = createMarket(f.ctx);
+        const r = await market.execute(
+          "agent",
+          { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote },
+          "A",
+        );
+        assert(r.pendingRequestId);
+        if (method === "approve") await market.approveRequest(r.pendingRequestId);
+        f.hide(method);
+        if (reverted) f.fail(method);
+        if (method === "approve") await assert.rejects(market.resumeRequest(r.pendingRequestId));
+        else await assert.rejects(market.approveRequest(r.pendingRequestId));
+        const commands = f.commands.length,
+          receipt = hash(commands);
+        f.reveal();
+        x.deps.market = market;
+        x.deps.plan = () => plan;
+        x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Current." }, rejected: [] });
+        const update = x.state.update;
+        let crash = true;
+        x.deps.state = {
+          ...x.state,
+          update: fn =>
+            update(s => {
+              fn(s);
+              if (crash && s.jobs.B?.outcome) {
+                crash = false;
+                throw Error("power loss after reconciliation");
+              }
+            }),
+        };
+        await assert.rejects(tick("agent", x.deps, "B"), /power loss/);
+        const result = await tick("agent", x.deps, "B");
+        assert.equal(result.recoveryOf, "decision/agent/A");
+        assert.equal(result.status, "no-action");
+        assert.equal(x.state.read().jobs.B.outcome?.priorRequest, String(r.pendingRequestId));
+        const row = (await x.deps.audit.read(25)).find(r => r.action === "recover decision/agent/A")!;
+        if (reverted) {
+          assert(result.failedTransactionIds?.includes(receipt));
+          assert(row.receipts?.some(([h, s]) => h === receipt && s === "reverted"));
+          assert(!row.tx.includes(receipt));
+        } else {
+          assert(result.transactionIds.includes(receipt));
+          assert(row.tx.includes(receipt));
+        }
+        assert.equal(f.commands.length, commands);
+        assert.equal(market.operationStatus("agent", "A"), "active");
+        assert.equal(market.operationStatus("agent", "B"), "unseen");
+        assert.deepEqual(await market.execute("agent", { type: "wait" }), {
+          transactionIds: [],
+          pendingRequestId: r.pendingRequestId,
+        });
+      },
+    );

@@ -178,7 +178,7 @@ test("the production chain adapter pins lender terms and cash balance to one blo
 });
 
 test("discovery rejections are returned with reasons and discovery failures propagate", async () => {
-  const rejected = [{ name: "broken.lenders.eth", reason: "Invalid UTF-8 in notice" }];
+  const rejected = [{ name: "broken.lenders.eth", reason: "Invalid UTF-8 in text record: notice" }];
   assert.deepEqual(
     (await loadOffers(sources({ lenders: [], rejected }), "lenders.eth", market, 2, 1_000n)).rejected,
     rejected,
