@@ -1,0 +1,12 @@
+{
+  "rateBps": 450,
+  "haircutBps": 2000,
+  "maxPrincipalCents": "10000000",
+  "maxTermDays": 30,
+  "repaymentPreference": "USDC on Hedera testnet",
+  "hederaAccountId": "",
+  "lendingContract": "",
+  "notice": "Accepting Treasury bill collateral",
+  "agentContext": "Independent lender accepting tokenised Treasury bills on Hedera testnet.",
+  "agentEndpoints": {}
+}

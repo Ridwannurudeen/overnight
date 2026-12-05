@@ -1,0 +1,33 @@
+{
+  "name": "@overnight/ens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:unit": "node --import tsx --test test/records.test.ts",
+    "test:fork": "node --import tsx --test test/fork.test.ts",
+    "quote": "tsx scripts/cli.ts quote",
+    "register": "tsx scripts/cli.ts register",
+    "create": "tsx scripts/cli.ts create",
+    "set": "tsx scripts/cli.ts set",
+    "discover": "tsx scripts/cli.ts discover",
+    "prove-isolation": "tsx scripts/cli.ts prove-isolation",
+    "mint-test-token": "tsx scripts/cli.ts mint-test-token"
+  },
+  "engines": { "node": ">=24" },
+  "dependencies": { "viem": "2.58.10" },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}
