@@ -1,6 +1,7 @@
 import type { DiscoveryResult } from "../../../ens/src/index";
 import { cashAbi } from "../repo/abi";
 import { getPublicClient } from "../repo/clients";
+import type { Ledger } from "./ledger";
 import type { NoticeCache } from "./notices";
 import type { LenderOffer } from "./types";
 import { type Address, type PublicClient, isAddress, parseAbi } from "viem";
@@ -22,6 +23,21 @@ const lenderTermsAbi = parseAbi([
   "function lenderTerms(address lender) view returns (uint256 haircutBps, uint256 liquidationThresholdBps, bool published)",
 ]);
 
+export async function readChainOfferAt(
+  market: Address,
+  cash: Address,
+  lender: Address,
+  block: bigint,
+  read: Ledger["read"],
+): Promise<NonNullable<LenderOffer["chain"]>> {
+  const [terms, availableCash] = await Promise.all([
+    read(market, lenderTermsAbi, "lenderTerms", [lender], block),
+    read(cash, cashAbi, "balanceOf", [lender], block),
+  ]);
+  const [haircutBps, liquidationThresholdBps, published] = terms as readonly [bigint, bigint, boolean];
+  return { market, lender, haircutBps, liquidationThresholdBps, published, availableCash: availableCash as bigint };
+}
+
 export function createChainOfferReader(
   market: Address,
   cash: Address,
@@ -29,24 +45,9 @@ export function createChainOfferReader(
 ): OfferSources["chain"] {
   return async lender => {
     const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
-    const [terms, availableCash] = await Promise.all([
-      client.readContract({
-        address: market,
-        abi: lenderTermsAbi,
-        functionName: "lenderTerms",
-        args: [lender],
-        blockNumber,
-      }),
-      client.readContract({ address: cash, abi: cashAbi, functionName: "balanceOf", args: [lender], blockNumber }),
-    ]);
-    return {
-      market,
-      lender,
-      published: terms[2],
-      haircutBps: terms[0],
-      liquidationThresholdBps: terms[1],
-      availableCash,
-    };
+    return readChainOfferAt(market, cash, lender, blockNumber, (address, abi, functionName, args, blockNumber) =>
+      client.readContract({ address, abi, functionName, args, blockNumber }),
+    );
   };
 }
 

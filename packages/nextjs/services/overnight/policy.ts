@@ -127,7 +127,10 @@ function lowestThreshold(current: bigint, changes: readonly ThresholdChange[], e
     .reduce((value, change) => min(value, change.thresholdBps), current);
 }
 
-function verificationProblem(input: PolicyInput, offer: LenderOffer): RejectionReason | null {
+export function verificationProblem(
+  input: Pick<PolicyInput, "market" | "borrower" | "mandate">,
+  offer: LenderOffer,
+): RejectionReason | null {
   const { records, chain, resolvedLender } = offer;
   try {
     const name = normalize(offer.name);
@@ -221,6 +224,8 @@ function quoteOffers(
         termDays,
         collateral,
         rateBps: records.rateBps,
+        haircutBps: chain.haircutBps,
+        liquidationThresholdBps: chain.liquidationThresholdBps,
         interest: cost,
         lowestThresholdBps: threshold,
         requiresApproval: principal > input.mandate.approvalAbove,

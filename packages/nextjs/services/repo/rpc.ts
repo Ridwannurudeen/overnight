@@ -2,7 +2,7 @@
 import { chain, getPublicClient, getWalletClient } from "./clients";
 import { GAS_ESTIMATE_MARGIN_PERCENT } from "./constants";
 import { decodeFailure, isTransient } from "./errors";
-import { type Abi, type Address, type Hex, encodeFunctionData } from "viem";
+import { type Abi, type Address, type Hex, encodeFunctionData, keccak256 } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -88,14 +88,37 @@ export async function sendTransaction(request: SendRequest): Promise<SendOutcome
     gasPrice,
     nonce,
   });
-  const hash = await publicClient.sendRawTransaction({ serializedTransaction: serialized });
+  return sendSignedTransaction(serialized, publicClient);
+}
 
+type ReceiptClient = {
+  sendRawTransaction(params: { serializedTransaction: Hex }): Promise<Hex>;
+  waitForTransactionReceipt(params: {
+    hash: Hex;
+    checkReplacement: false;
+    pollingInterval: number;
+    timeout: number;
+  }): Promise<{
+    transactionHash: Hex;
+    status: SendOutcome["status"];
+    logs: SendOutcome["logs"];
+    contractAddress?: Address | null;
+  }>;
+};
+
+export async function sendSignedTransaction(serialized: Hex, client: ReceiptClient): Promise<SendOutcome> {
+  const hash = keccak256(serialized);
+  const submitted = await client.sendRawTransaction({ serializedTransaction: serialized });
+  if (submitted.toLowerCase() !== hash.toLowerCase())
+    throw new Error("Relay submission hash differs from signed transaction.");
   const receipt = await withReadRetry(
-    () => publicClient.waitForTransactionReceipt({ hash, pollingInterval: 1_000, timeout: 90_000 }),
+    () => client.waitForTransactionReceipt({ hash, checkReplacement: false, pollingInterval: 1_000, timeout: 90_000 }),
     3,
   );
+  if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase())
+    throw new Error("Receipt hash differs from signed transaction.");
   return {
-    hash,
+    hash: receipt.transactionHash,
     status: receipt.status,
     logs: receipt.logs,
     contractAddress: receipt.contractAddress,

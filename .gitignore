@@ -33,4 +33,6 @@ dist
 
 # demo state and registration checkpoints (they hold keys or secrets)
 .overnight*.json
+.overnight*.json.tmp-*
+.desk.json.tmp-*
 .register-*.json

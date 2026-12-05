@@ -1,0 +1,73 @@
+import type { PolicyInput } from "./types";
+
+export const lenders = ["alpha", "beta", "gamma"] as const;
+export const actors = ["agent", "bot"] as const;
+export const roles = [...lenders, ...actors, "guardian"] as const;
+export type Actor = (typeof actors)[number];
+export type Role = (typeof roles)[number];
+export type Lender = (typeof lenders)[number];
+export type CashPlan = Pick<PolicyInput, "payables" | "cashBuffer" | "nextInflow" | "reserveBills" | "safetyMarginBps">;
+
+export const DEMO = {
+  chainId: 296,
+  maxPriceAge: 60n,
+  graceSeconds: 600n,
+  secondsPerDay: 60n,
+  minNoticeSeconds: 60n,
+  cashDecimals: 2,
+  cashScale: 1_000_000n,
+  accountFundingWei: 5n * 10n ** 18n,
+  lenderCash: 2_000_000n,
+  maxPrincipalCents: 2_000_000n,
+  maxTermDays: 60n,
+  borrowerBills: 12n,
+  borrowerCash: 10_000n,
+  cashBuffer: 10_000n,
+  reserveBills: 1n,
+  safetyMarginBps: 200n,
+  payroll: 900_000n,
+  payrollDueSeconds: 60n,
+  inflow: 950_000n,
+  inflowDays: 29n,
+  principalCap: 2_000_000n,
+  maxRateBps: 1_000n,
+  approvalAbove: 1_000_000n,
+  thresholdFloorBps: 7_500n,
+  holdMarginSeconds: 300n,
+  approvalHoldMarginSeconds: 3_600n,
+  marginCallLeadSeconds: 600n,
+  marginThresholdBps: 8_000n,
+  discountRateBps: 500n,
+  billDays: 91n,
+  billSecondsPerDay: 10n,
+  guardianApprovalAbove: 500_000n,
+  firstPayable: 400_000n,
+  refinancePayable: 200_000n,
+} as const;
+
+const standardTerms = {
+  haircutBps: 200n,
+  liquidationThresholdBps: 9_900n,
+  chainHaircutBps: 200n,
+  chainThresholdBps: 9_900n,
+};
+export const lenderParams = {
+  alpha: { ...standardTerms, rateBps: 300n },
+  beta: { ...standardTerms, rateBps: 480n },
+  gamma: { ...standardTerms, rateBps: 250n, chainHaircutBps: 600n, chainThresholdBps: 9_500n },
+} as const;
+
+export function cashPlan(start: bigint): CashPlan {
+  return {
+    payables: [{ id: "payroll", amount: DEMO.payroll, dueAt: start + DEMO.payrollDueSeconds }],
+    cashBuffer: DEMO.cashBuffer,
+    nextInflow: { at: start + DEMO.inflowDays * DEMO.secondsPerDay, amount: DEMO.inflow },
+    reserveBills: DEMO.reserveBills,
+    safetyMarginBps: DEMO.safetyMarginBps,
+  };
+}
+
+export function alphaNotice(start: bigint): string {
+  const at = new Date(Number((start + DEMO.marginCallLeadSeconds) * 1000n)).toISOString();
+  return `From ${at} the liquidation threshold on all loans from this desk is ${DEMO.marginThresholdBps / 100n}%.`;
+}

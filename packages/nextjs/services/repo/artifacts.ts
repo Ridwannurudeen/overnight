@@ -24,3 +24,4 @@ export function loadArtifact(file: string, name: string): Artifact {
 
 export const billPriceFeedArtifact = () => loadArtifact("BillPriceFeed.sol", "BillPriceFeed");
 export const billRepoArtifact = () => loadArtifact("BillRepo.sol", "BillRepo");
+export const overnightRepoArtifact = () => loadArtifact("OvernightRepo.sol", "OvernightRepo");

@@ -1,6 +1,8 @@
 // Pledge, borrow, repay and liquidate on Hedera testnet through the starter kit's desk.
 // Run from packages/nextjs: yarn gate
+import { readPrivateFile, writePrivateFile } from "../../ens/src/private-file";
 import fs from "node:fs";
+import { requireTestnetGo } from "~~/services/overnight/ledger";
 import { runAction } from "~~/services/repo/actions";
 import { HASHSCAN_URL } from "~~/services/repo/constants";
 import { type Desk, completeSetup, getDesk, state } from "~~/services/repo/desk";
@@ -12,13 +14,13 @@ import type { ActionRequest } from "~~/types/repo";
 const DESK_FILE = ".desk.json";
 
 const save = () =>
-  fs.writeFileSync(
+  writePrivateFile(
     DESK_FILE,
     JSON.stringify(getDesk(), (_, value) => (typeof value === "bigint" ? value.toString() : value), 2),
   );
 
 const load = (): Desk =>
-  JSON.parse(fs.readFileSync(DESK_FILE, "utf8"), (key, value) =>
+  JSON.parse(readPrivateFile(DESK_FILE), (key, value) =>
     (key === "holdId" || key === "loanId") && value !== null ? BigInt(value) : value,
   );
 
@@ -49,6 +51,7 @@ async function act(request: ActionRequest, expected = "SUCCESS") {
 }
 
 async function main() {
+  await requireTestnetGo();
   const started = Date.now();
   if (fs.existsSync(DESK_FILE)) completeSetup(load());
   else await setUp();

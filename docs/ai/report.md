@@ -97,6 +97,64 @@ Unverified: real ENS/Hedera/model integration remains gated. Cache publication
 requires one process/writer; hosting and CLI integration must preserve that
 boundary. All model responses and chain calls in these new tests are synthetic.
 
+## 2026-12-05 — Task 4: market, accounts and durable execution
+
+Built the committed market ABI and artifact loader, centralized demo parameters,
+owner-only store, resumable account setup and the production market adapter.
+Account keys are persisted before funding. Selected-role setup can later expand
+to all lenders and both borrowers without repeating completed effects. Every
+real write checks the explicit owner go and actual Hedera testnet chain 296.
+Transactions checkpoint the signed-byte hash before transmission; unknown
+receipts quarantine further writes. Submission and mined receipt hashes must
+match the signed transaction, with replacement detection disabled.
+
+Borrowing verifies holds and immutable request economics, uses bounded int64
+allowances, and retains guardian requests with longer hold expiry. Refinance
+fills first and then settles the old loan, preserving recovery after a partial
+success. Expired or unfillable requests cancel and release/reclaim collateral.
+Standalone transfers require fresh authorization if not yet signed. Stable
+operation IDs bind actor and complete action; payables have stable IDs. Replays
+return original evidence. Confirmed revert hashes remain separate from successful
+hashes. Native Windows case aliases share state and queues, while genuinely
+distinct files in case-sensitive directories remain distinct.
+
+Observations refresh every lender's terms and liquidity at the same Hedera block
+as the actor, mandate and price. Loan-ID changes during head acquisition retry
+once; continued changes fail closed. A mined but unreconciled fill or settlement
+produces a typed transient observation error rather than an incoherent position.
+Public observation itself never recovers or signs. Guardian callbacks can inspect
+the immutable request before approval and again after allowance, before fill.
+
+The independent cold review found six P1 and three P2 issues, followed by two
+re-review refinements and an additional concurrent-observation case traced by the
+main agent. Every accepted defect received a failing regression before its fix.
+The initial new regression run had 12 failing assertions; subsequent refinements
+added four and then three red regressions. Details and review verdicts are in
+`prompts/task4-cold-review.md` and `reviews/task4-cold-review.md`.
+
+Final cold verdict: APPROVE. Main web types, Next lint and service ESLint passed;
+**137/137 web tests** passed without skips. ENS types and **31/31 tests** passed
+on fork block **12274759**, with 53 local transactions and 12,297,899 gas. Anvil
+33756 stopped at teardown. Isolated Forge build/tests passed: **142 passed**,
+zero failed, one existing Hedera-only setup skip. The final web-only refinements
+did not change ENS or contract source. Diff checks passed. All 87 ABI entries
+match the compiled artifact. Checks used Node 24.22.3 and Forge 1.7.1.
+
+Plan corrections: monetary execution needs a stable operation ID and status,
+payBill needs its stable payable identity, guardian execution needs policy
+callbacks, and recovery results need confirmed failure evidence. A single
+process/writer remains required. Task 5 must reconcile its saved active operation
+after flushing audit evidence when observation reports an unreconciled fill;
+public state/preview must stay read-only. The starter gate now checks the go and
+uses private file I/O, but its complete per-effect crash journal and spend/hold
+evidence are still required before the funded Task 7 run.
+
+Unverified: actual ATS/HTS hold, balance, allowance, mirror lag, gas and runtime
+behavior on Hedera; real network signing and model extraction. No owner signing
+go was given, and no real transaction was signed or broadcast. All account and
+market tests use injected local ledgers. The ENS test writes target local Anvil
+forks only. No forbidden file was inspected by the assistant.
+
 ## 2026-12-05 — A1: policy and baseline bot
 
 Completed only section 6, step A1 of `docs/GOAL-codex-overnight.md`. No commit, push,

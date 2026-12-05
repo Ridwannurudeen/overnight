@@ -112,6 +112,8 @@ export type Quote = {
   termDays: bigint;
   collateral: bigint;
   rateBps: bigint;
+  haircutBps: bigint;
+  liquidationThresholdBps: bigint;
   interest: bigint;
   lowestThresholdBps: bigint;
   requiresApproval: boolean;

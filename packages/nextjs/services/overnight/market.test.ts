@@ -1,0 +1,1108 @@
+import type { Command, Context, Ledger, Receipt } from "./ledger";
+import type { Actor, Role } from "./params";
+import type { Action, LenderOffer, Quote } from "./types";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { type Abi, type Address, type Hex, encodeEventTopics, padHex, toHex, zeroAddress } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+
+const addr = (n: number) => padHex(toHex(n), { size: 20 });
+const hash = (n: number) => padHex(toHex(n), { size: 32 });
+const marketAddress = addr(11);
+const cash = addr(12);
+const bill = addr(13);
+const feed = addr(14);
+const roles = ["alpha", "beta", "gamma", "agent", "bot", "guardian"] as const;
+const assessment = {
+  status: "assessed",
+  confidenceBps: 9500,
+  avoid: false,
+  reason: "Current terms.",
+  rateBps: null,
+  marginCalls: [],
+} as const;
+const plan = { payables: [], cashBuffer: 10000n, nextInflow: null, reserveBills: 1n, safetyMarginBps: 200n };
+type Hold = { amount: bigint; expirationTimestamp: bigint; escrow: Address; to: Address; data: Hex };
+type Request = {
+  borrower: Address;
+  lender: Address;
+  holdId: bigint;
+  collateral: bigint;
+  principal: bigint;
+  maxRateBps: bigint;
+  termDays: bigint;
+  thresholdFloorBps: bigint;
+  haircutBps: bigint;
+  liquidationThresholdBps: bigint;
+  state: number;
+  approved: boolean;
+};
+type Loan = {
+  borrower: Address;
+  lender: Address;
+  holdId: bigint;
+  collateral: bigint;
+  principal: bigint;
+  state: number;
+  openedAt: bigint;
+  termDays: bigint;
+  repoRateBps: bigint;
+  accrued: bigint;
+  accruedDay: bigint;
+  liquidationThresholdBps: bigint;
+};
+
+async function fixture() {
+  const { createMarket } = await import("./market");
+  const { loadStore } = await import("./store");
+  const { overnightRepoAbi } = await import("./abi");
+  const store = loadStore(join(tmpdir(), "absent-" + randomUUID() + ".json"));
+  for (const role of roles) {
+    const key = generatePrivateKey();
+    store.accounts.push({ role, address: privateKeyToAccount(key).address, key, accountId: null });
+  }
+  const address = (role: Role) => store.accounts.find(a => a.role === role)!.address;
+  store.market = { address: marketAddress, contractId: "0.0.101" };
+  const commands: Command[] = [];
+  const reads: { name: string; block?: bigint }[] = [];
+  const receipts = new Map<Hex, Receipt>();
+  const delayed = new Map<Hex, Receipt>();
+  const holds = new Map<bigint, Hold>();
+  const requests = new Map<bigint, Request>();
+  const loans = new Map<bigint, Loan>();
+  const allowances = new Map<string, bigint>();
+  const terms = { haircutBps: 200n, liquidationThresholdBps: 9900n, published: true, availableCash: 2_000_000n };
+  const associated = new Set<string>();
+  let fail = "",
+    hide = "",
+    next = 1,
+    readsOnly = false;
+  let now = 1000n,
+    cashBalance = 10_000n;
+  const ledger: Ledger = {
+    guard: async () => {
+      assert(!readsOnly, "read-only observation tried to sign");
+    },
+    block: async () => ({ number: 99n, timestamp: now }),
+    predictHold: async () => BigInt(holds.size + 1),
+    entity: async () => "0.0.101",
+    receipt: async id => {
+      const receipt = receipts.get(id);
+      if (!receipt) throw new Error("Receipt unavailable");
+      return receipt;
+    },
+    read: async (
+      _to: Address,
+      _abi: Abi,
+      name: string,
+      args: readonly unknown[] = [],
+      block?: bigint,
+      caller?: Address,
+    ) => {
+      reads.push({ name, block });
+      switch (name) {
+        case "isAssociated":
+          return associated.has(String(caller));
+        case "mandates":
+          return [address("guardian"), 2_000_000n, 1000n, 1_000_000n];
+        case "lenderAllowed":
+          return true;
+        case "lenderTerms":
+          return [terms.haircutBps, terms.liquidationThresholdBps, terms.published];
+        case "getRequest":
+          return requests.get(args[0] as bigint) ?? { state: 0 };
+        case "getLoan":
+          return loans.get(args[0] as bigint) ?? { state: 0 };
+        case "getHoldForByPartition": {
+          const h = holds.get((args[0] as { holdId: bigint }).holdId);
+          if (!h) throw new Error("NoSuchHold");
+          return [h.amount, h.expirationTimestamp, h.escrow, h.to, "0x", "0x", 0];
+        }
+        case "holdRequest":
+          return [...requests].find(([, r]) => r.holdId === args[1] && r.state === 1)?.[0] ?? 0n;
+        case "holdInUse":
+          return [...loans.values()].some(l => l.holdId === args[1]);
+        case "nextLoanId":
+          return BigInt(loans.size + 1);
+        case "allowance":
+          return allowances.get(String(args[0])) ?? 0n;
+        case "position":
+          return {
+            state: loans.get(args[0] as bigint)?.state ?? 0,
+            termRemainingDays: 20n,
+            liquidationThresholdBps: 9900n,
+            pendingThresholdBps: 0n,
+            thresholdEffectiveAt: 0n,
+          };
+        case "debtOf": {
+          const p = loans.get(args[0] as bigint)!.principal;
+          return [p, 10n, p + 10n];
+        }
+        case "secondsPerDay":
+        case "maxPriceAge":
+        case "minNoticeSeconds":
+          return 60n;
+        case "graceSeconds":
+          return 600n;
+        case "cashScale":
+          return 1_000_000n;
+        case "feedDecimals":
+          return 8;
+        case "latestRoundData":
+          return [1n, 100_000_000_000n, now, now, 1n];
+        case "balanceOf":
+          return _to === bill
+            ? 2n
+            : [address("agent"), address("bot")].includes(args[0] as Address)
+              ? cashBalance
+              : terms.availableCash;
+        case "outstandingPrincipal":
+          return [...loans.values()].filter(l => l.state === 1).reduce((n, l) => n + l.principal, 0n);
+        default:
+          throw new Error("Unexpected read " + name);
+      }
+    },
+    send: async (command, checkpoint) => {
+      assert(!readsOnly);
+      commands.push(command);
+      const id = hash(next++);
+      checkpoint(id);
+      let logs: Receipt["logs"] = [];
+      const name = command.kind === "call" ? command.functionName : command.kind;
+      if (name === fail) {
+        fail = "";
+        const receipt: Receipt = { hash: id, status: "reverted", logs };
+        if (name === hide) {
+          hide = "";
+          delayed.set(id, receipt);
+          throw new Error("Receipt unavailable after send");
+        }
+        receipts.set(id, receipt);
+        return receipt;
+      }
+      if (command.kind === "call") {
+        const a = command.args;
+        const signer = command.signer === "operator" ? addr(20) : address(command.signer);
+        switch (name) {
+          case "associate":
+            associated.add(signer);
+            break;
+          case "createHoldByPartition":
+            holds.set(BigInt(holds.size + 1), a[1] as Hold);
+            break;
+          case "requestLoan": {
+            const rid = BigInt(requests.size + 1);
+            requests.set(rid, {
+              borrower: signer,
+              lender: a[0] as Address,
+              holdId: a[1] as bigint,
+              collateral: a[2] as bigint,
+              principal: a[3] as bigint,
+              maxRateBps: a[4] as bigint,
+              termDays: a[5] as bigint,
+              thresholdFloorBps: a[6] as bigint,
+              haircutBps: terms.haircutBps,
+              liquidationThresholdBps: terms.liquidationThresholdBps,
+              state: 1,
+              approved: false,
+            });
+            const topics = encodeEventTopics({
+              abi: overnightRepoAbi,
+              eventName: "RequestCreated",
+              args: { requestId: rid, borrower: signer, lender: a[0] as Address },
+            }) as Hex[];
+            logs = [{ address: marketAddress, topics, data: "0x" }];
+            break;
+          }
+          case "approveRequest": {
+            requests.get(a[0] as bigint)!.approved = true;
+            break;
+          }
+          case "approve":
+            allowances.set(signer, a[1] as bigint);
+            break;
+          case "fillRequest": {
+            const rid = a[0] as bigint,
+              r = requests.get(rid)!,
+              lid = BigInt(loans.size + 1);
+            r.state = 2;
+            allowances.set(signer, (allowances.get(signer) ?? 0n) - r.principal);
+            loans.set(lid, {
+              borrower: r.borrower,
+              lender: r.lender,
+              holdId: r.holdId,
+              collateral: r.collateral,
+              principal: r.principal,
+              state: 1,
+              openedAt: now,
+              termDays: r.termDays,
+              repoRateBps: a[1] as bigint,
+              accrued: 0n,
+              accruedDay: 0n,
+              liquidationThresholdBps: 9900n,
+            });
+            const topics = encodeEventTopics({
+              abi: overnightRepoAbi,
+              eventName: "LoanOpened",
+              args: { loanId: lid, requestId: rid, lender: signer },
+            }) as Hex[];
+            logs = [{ address: marketAddress, topics, data: "0x" }];
+            break;
+          }
+          case "cancelRequest": {
+            const r = requests.get(a[0] as bigint)!;
+            r.state = 3;
+            const h = holds.get(r.holdId)!;
+            if (now <= h.expirationTimestamp) h.amount = 0n;
+            break;
+          }
+          case "releaseUnusedHold":
+            holds.get(a[0] as bigint)!.amount = 0n;
+            break;
+          case "reclaimHoldByPartition":
+            holds.get((a[0] as { holdId: bigint }).holdId)!.amount = 0n;
+            break;
+          case "repay":
+            loans.get(a[0] as bigint)!.state = 2;
+            break;
+          case "topUp":
+            loans.get(a[0] as bigint)!.principal -= a[1] as bigint;
+            break;
+        }
+      }
+      const receipt: Receipt = {
+        hash: id,
+        status: "success",
+        logs,
+        ...(command.kind === "deploy" ? { contractAddress: marketAddress } : {}),
+      };
+      if (name === hide) {
+        hide = "";
+        delayed.set(id, receipt);
+        return Promise.reject(new Error("Receipt unavailable after send"));
+      }
+      receipts.set(id, receipt);
+      return receipt;
+    },
+  };
+  const operator = privateKeyToAccount(generatePrivateKey());
+  const ctx: Context = {
+    operator: { account: operator, accountId: "0.0.20" },
+    desk: {
+      operator: operator.address,
+      bill: { address: bill, contractId: "0.0.13" },
+      token: { address: cash, contractId: "0.0.12" },
+      stablecoin: { address: addr(15), contractId: "0.0.15" },
+      feed: { address: feed, contractId: "0.0.14" },
+    },
+    store,
+    ledger,
+    persist: () => {},
+  };
+  const quote: Quote = {
+    name: "alpha.lenders.eth",
+    lender: address("alpha"),
+    principal: 900000n,
+    termDays: 30n,
+    collateral: 10n,
+    rateBps: 300n,
+    haircutBps: 200n,
+    liquidationThresholdBps: 9900n,
+    interest: 2250n,
+    lowestThresholdBps: 9900n,
+    requiresApproval: false,
+  };
+  const offer: LenderOffer = {
+    name: quote.name,
+    resolvedLender: quote.lender,
+    records: {
+      lender: quote.lender,
+      market: marketAddress,
+      rateBps: 300n,
+      haircutBps: 200n,
+      liquidationThresholdBps: 9900n,
+      maxPrincipal: 2_000_000n,
+      maxTermDays: 60n,
+    },
+    chain: {
+      lender: quote.lender,
+      market: marketAddress,
+      published: true,
+      haircutBps: 200n,
+      liquidationThresholdBps: 9900n,
+      availableCash: 2_000_000n,
+    },
+    assessment,
+  };
+  const market = createMarket(ctx);
+  return {
+    ctx,
+    market: {
+      ...market,
+      execute: (actor: Actor, action: Action, id: string = randomUUID()) => market.execute(actor, action, id),
+    },
+    ledger,
+    terms,
+    address,
+    commands,
+    receipts,
+    reveal: () => {
+      for (const [id, receipt] of delayed) receipts.set(id, receipt);
+      delayed.clear();
+    },
+    holds,
+    requests,
+    loans,
+    allowances,
+    quote,
+    offer,
+    reads,
+    names: () => commands.map(c => (c.kind === "call" ? c.functionName : c.kind)),
+    fail: (n: string) => {
+      fail = n;
+    },
+    hide: (n: string) => {
+      hide = n;
+    },
+    clock: (v: bigint) => {
+      now = v;
+    },
+    cashBalance: (v: bigint) => {
+      cashBalance = v;
+    },
+    readonly: () => {
+      readsOnly = true;
+    },
+  };
+}
+
+test("borrow sends hold, request, bounded approval, fill in order and observes one chain block", async () => {
+  const f = await fixture();
+  const result = await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  assert.equal(result.transactionIds.length, 4);
+  assert.deepEqual(f.names(), ["createHoldByPartition", "requestLoan", "approve", "fillRequest"]);
+  assert.equal(f.ctx.store.loans.agent.loanId, "1");
+  assert.equal(f.holds.get(1n)!.expirationTimestamp, 3700n);
+  f.reads.length = 0;
+  f.readonly();
+  const o = await f.market.observe("agent", [f.offer], plan);
+  assert.equal(o.now, 1000n);
+  assert.equal(o.freeBills, 2n);
+  assert.equal(o.loan?.id, 1n);
+  assert.equal(o.loan?.assessment.status, "assessed");
+  assert(f.reads.every(r => r.block === 99n));
+  f.terms.haircutBps = 600n;
+  const missing = await f.market.observe("agent", [f.offer], plan);
+  assert.deepEqual(missing.loan?.assessment, { status: "parse-error", reason: "lender not verifiable" });
+});
+
+test("a failed fill stays recorded and the next refuse cancels only that request", async () => {
+  const f = await fixture();
+  f.fail("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  assert.equal(f.ctx.store.loans.agent.requestId, "1");
+  const recovered = await f.market.execute("agent", { type: "refuse" });
+  assert(recovered.transactionIds.length > 0);
+  assert.equal(f.names().at(-1), "cancelRequest");
+  assert.equal(f.requests.get(1n)!.state, 3);
+  assert.equal(f.holds.get(1n)!.amount, 0n);
+  assert.equal(f.loans.size, 0);
+});
+
+test("a hold without a request is recovered on wait, including direct ATS reclaim after expiry", async () => {
+  for (const expired of [false, true]) {
+    const f = await fixture();
+    f.fail("requestLoan");
+    await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+    if (expired) f.clock(4000n);
+    await f.market.execute("agent", { type: "wait" });
+    assert.equal(f.names().at(-1), expired ? "reclaimHoldByPartition" : "releaseUnusedHold");
+    assert.equal(f.holds.get(1n)!.amount, 0n);
+  }
+});
+
+test("an unknown signed fill is quarantined and never starts another loan", async () => {
+  const f = await fixture();
+  f.hide("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  const sent = f.commands.length;
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  assert.equal(f.commands.length, sent);
+  assert.equal(f.loans.size, 1);
+});
+
+test("overlapping borrowing cannot create a second active loan", async () => {
+  const f = await fixture();
+  await Promise.allSettled([
+    f.market.execute("agent", { type: "borrow", quote: f.quote }),
+    f.market.execute("agent", { type: "borrow", quote: f.quote }),
+  ]);
+  assert.equal(f.loans.size, 1);
+  assert.equal(f.names().filter(n => n === "fillRequest").length, 1);
+});
+
+test("a restarted actor recovers the exact filled loan once its delayed receipt arrives", async () => {
+  const f = await fixture();
+  f.hide("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  const count = f.commands.length;
+  f.reveal();
+  const { createMarket } = await import("./market");
+  const restarted = { ...f.ctx, store: structuredClone(f.ctx.store) };
+  const result = await createMarket(restarted).execute("agent", { type: "wait" });
+  assert.equal(result.recovered, true);
+  assert.equal(restarted.store.loans.agent.loanId, "1");
+  assert.equal(f.commands.length, count);
+  assert.deepEqual(result.transactionIds, [hash(1), hash(2), hash(3), hash(4)]);
+});
+
+test("a confirmed fill cannot be cancelled while the next chain read still reports Pending", async () => {
+  const f = await fixture();
+  f.hide("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  f.reveal();
+  const r = f.requests.get(1n)!;
+  r.state = 1;
+  await assert.rejects(f.market.execute("agent", { type: "wait" }), /fill/i);
+  assert(!f.names().includes("cancelRequest"));
+  r.state = 2;
+  await f.market.execute("agent", { type: "wait" });
+  assert.equal(f.ctx.store.loans.agent.loanId, "1");
+});
+
+test("an expired failed request cancels its reservation before the borrower reclaims the bills", async () => {
+  const f = await fixture();
+  f.fail("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }));
+  f.clock(5000n);
+  await f.market.execute("agent", { type: "wait" });
+  assert.deepEqual(f.names().slice(-2), ["cancelRequest", "reclaimHoldByPartition"]);
+  assert.equal(f.holds.get(1n)?.amount, 0n);
+});
+
+test("a pending guardian wait reports no fresh transactions and rejects unrelated request IDs", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote });
+  const n = f.commands.length;
+  const waiting = await f.market.execute("agent", { type: "refuse" });
+  assert.deepEqual(waiting.transactionIds, []);
+  assert.equal(waiting.pendingRequestId, 1n);
+  await assert.rejects(f.market.approveRequest(19n));
+  await assert.rejects(f.market.resumeRequest(1n), /guardian/i);
+  assert.equal(f.commands.length, n);
+});
+
+test("malformed discovery identities cannot hide another open loan or make its observation throw", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  const malformed = { ...f.offer, resolvedLender: "bad" as Address };
+  assert.equal((await f.market.observe("agent", [malformed, f.offer], plan)).loan?.assessment.status, "assessed");
+  assert.equal((await f.market.observe("agent", [malformed], plan)).loan?.assessment.status, "parse-error");
+});
+
+test("a payable ID cannot be spent twice or reused for a different amount", async () => {
+  const f = await fixture();
+  const first = await f.market.payBill("agent", 6n, "payroll");
+  assert.equal(await f.market.payBill("agent", 6n, "payroll"), first);
+  await assert.rejects(f.market.payBill("agent", 7n, "payroll"), /amount/i);
+  assert.equal(f.names().filter(n => n === "transfer").length, 1);
+  assert.notEqual(await f.market.payBill("agent", 6n, "payroll/extra"), first);
+  assert.equal(await f.market.payBill("agent", 6n, "payroll"), first);
+});
+
+test("top-up, margin notice and liquidation use the correct caller and chain clock", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  await f.market.execute("agent", { type: "top-up", loanId: 1n, amount: 10n });
+  assert.deepEqual(f.names().slice(-2), ["approve", "topUp"]);
+  assert.equal(f.loans.get(1n)?.principal, 899990n);
+  const count = f.commands.length;
+  await assert.rejects(f.market.scheduleMarginCall("beta", 1n, 8000n, 1060n), /lender/);
+  await assert.rejects(f.market.scheduleMarginCall("alpha", 1n, 8000n, 1059n), /notice/);
+  assert.equal(f.commands.length, count);
+  const scheduled = await f.market.scheduleMarginCall("alpha", 1n, 8000n, 1060n);
+  assert.equal(await f.market.scheduleMarginCall("alpha", 1n, 8000n, 1060n), scheduled);
+  await f.market.liquidate("alpha", 1n);
+  assert.equal(f.names().at(-1), "liquidate");
+});
+
+test("guardian and refill reuse the immutable request with long expiry, then repay only the original loan", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  const later = { ...f.quote, principal: 1_050_000n, requiresApproval: true };
+  const result = await f.market.execute("agent", {
+    type: "request-approval",
+    proposed: "refinance",
+    loanId: 1n,
+    quote: later,
+  });
+  assert.equal(result.pendingRequestId, 2n);
+  assert.equal(f.holds.get(2n)!.expirationTimestamp, 7000n);
+  const count = f.commands.length;
+  assert.equal((await f.market.execute("agent", { type: "wait" })).pendingRequestId, 2n);
+  assert.equal(f.commands.length, count);
+  const approval = await f.market.approveRequest(2n);
+  f.fail("repay");
+  await assert.rejects(f.market.resumeRequest(2n));
+  assert.equal(f.loans.get(1n)!.state, 1);
+  assert.equal(f.loans.get(2n)!.state, 1);
+  const recovery = await f.market.execute("agent", { type: "refuse" });
+  assert(recovery.transactionIds.length > 0);
+  assert.equal(f.ctx.store.loans.agent.loanId, "2");
+  assert.equal(f.loans.get(1n)!.state, 2);
+  assert.equal(f.names().filter(n => n === "fillRequest").length, 2);
+  const done = f.commands.length;
+  assert.equal(await f.market.approveRequest(2n), approval);
+  assert((await f.market.resumeRequest(2n)).transactionIds.length >= 3);
+  assert.equal(f.commands.length, done);
+});
+
+test("overflowing cash approvals are refused before any transaction, and closed loan IDs survive repayment", async () => {
+  const f = await fixture();
+  await assert.rejects(
+    f.market.execute("agent", { type: "borrow", quote: { ...f.quote, principal: 2n ** 63n } }),
+    /int64/,
+  );
+  assert.equal(f.commands.length, 0);
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 1n });
+  const approval = f.commands.filter(c => c.kind === "call" && c.functionName === "approve").at(-1);
+  assert(approval?.kind === "call");
+  assert.equal(approval.args[1], 900010n + (900000n * 300n * 20n) / 3600000n + 1n);
+  assert.equal(f.ctx.store.loans.agent.loanId, "1");
+  assert.equal((await f.market.observe("agent", [], plan)).loan, null);
+});
+
+test("a failed replacement fill preserves the old loan through cleanup", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.fail("fillRequest");
+  await assert.rejects(
+    f.market.execute("agent", { type: "refinance", loanId: 1n, repayAmount: 900010n, quote: f.quote }),
+  );
+  await f.market.execute("agent", { type: "wait" });
+  assert.equal(f.ctx.store.loans.agent.loanId, "1");
+  assert.equal(f.loans.get(1n)!.state, 1);
+  assert.equal(f.names().includes("repay"), false);
+});
+
+test("repayment raises an allowance that covers current debt but misses the remaining interest", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.allowances.set(f.address("agent"), 900010n);
+  const n = f.commands.length;
+  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 900010n });
+  assert.deepEqual(f.names().slice(n), ["approve", "repay"]);
+});
+
+test("a guardian and a lender independently recheck the immutable refinance before either sends", async () => {
+  const f = await fixture();
+  const initial = { ...f.quote, principal: 400_000n, collateral: 5n };
+  await f.market.execute("agent", { type: "borrow", quote: initial });
+  const replacement = { ...f.quote, principal: 600_033n, collateral: 7n, requiresApproval: true };
+  const { pendingRequestId } = await f.market.execute("agent", {
+    type: "request-approval",
+    proposed: "refinance",
+    loanId: 1n,
+    quote: replacement,
+  });
+  assert.equal(pendingRequestId, 2n);
+  const { fundingNeed, loanDebt } = await import("./policy");
+  const livePlan = { ...plan, payables: [{ id: "new", amount: 200_000n, dueAt: 1_060n }] };
+  const check = async (p: {
+    actor: "agent" | "bot";
+    requestId: bigint;
+    principal: bigint;
+    oldLoanId: bigint | null;
+  }) => {
+    assert.deepEqual(p, {
+      actor: "agent",
+      requestId: 2n,
+      oldLoanId: 1n,
+      principal: 600_033n,
+      lender: f.address("alpha"),
+      collateral: 7n,
+      rateBps: 300n,
+      termDays: 30n,
+      thresholdFloorBps: 7500n,
+      haircutBps: 200n,
+      liquidationThresholdBps: 9900n,
+    });
+    const input = await f.market.observe(p.actor, [], livePlan);
+    assert.equal(input.loan?.id, p.oldLoanId);
+    if (
+      input.cash + p.principal - loanDebt(input.loan!, input.now, input.secondsPerDay) <
+      fundingNeed(input).protectedCash
+    )
+      throw new Error("Protected cash shortfall.");
+  };
+  f.clock(1060n);
+  f.cashBalance(9966n);
+  await assert.rejects(f.market.approveRequest(2n, check), /shortfall/);
+  assert(!f.names().includes("approveRequest"));
+  f.cashBalance(10000n);
+  await f.market.approveRequest(2n, check);
+  f.clock(1120n);
+  const before = f.commands.length;
+  await assert.rejects(f.market.resumeRequest(2n, check), /shortfall/);
+  assert.deepEqual(f.names().slice(before), ["approve"]);
+  assert.equal(f.requests.get(2n)!.state, 1);
+  assert.equal(f.loans.get(1n)!.state, 1);
+  assert.equal((await f.market.execute("agent", { type: "wait" })).pendingRequestId, 2n);
+  // Funding is now available. Fail the old repayment after fill, then prove its recovery bypasses opening checks.
+  f.cashBalance(10033n);
+  f.fail("repay");
+  await assert.rejects(f.market.resumeRequest(2n, check));
+  assert.equal(f.requests.get(2n)!.state, 2);
+  await f.market.resumeRequest(2n, async () => {
+    assert.fail("A filled replacement must proceed to settlement");
+  });
+  assert.equal(f.loans.get(1n)!.state, 2);
+  assert.equal(f.ctx.store.loans.agent.loanId, "2");
+});
+
+test("pre-approval policy may add back only a currently verifiable, sufficiently long ATS hold", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote });
+  const h = f.holds.get(1n)!;
+  const n = f.commands.length;
+  h.amount = 0n;
+  await assert.rejects(
+    f.market.approveRequest(1n, async () => assert.fail("Released collateral entered policy")),
+    /hold/i,
+  );
+  h.amount = f.quote.collateral;
+  f.clock(h.expirationTimestamp - 10n);
+  await assert.rejects(
+    f.market.approveRequest(1n, async () => assert.fail("Expiring collateral entered policy")),
+    /hold/i,
+  );
+  assert.equal(f.commands.length, n);
+});
+
+test("a rejected standalone top-up leaves the actor able to repay on the next decision", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  await assert.rejects(f.market.execute("agent", { type: "top-up", loanId: 1n, amount: 900001n }), /Top-up/);
+  await f.market.execute("agent", { type: "repay", loanId: 1n, amount: 900010n });
+  assert.equal(f.loans.get(1n)!.state, 2);
+});
+
+test("market deployment and selected accounts resume without duplicate funding, minting or issuance", async () => {
+  const { ensureAccounts } = await import("./accounts");
+  const { deployMarket } = await import("./market");
+  const f = await fixture();
+  f.ctx.store.accounts = [];
+  f.ctx.store.market = null;
+  assert.equal((await deployMarket(f.ctx)).address, marketAddress);
+  const sent = f.commands.length;
+  await deployMarket(f.ctx);
+  assert.equal(sent, f.commands.length);
+  f.fail("issue");
+  await assert.rejects(ensureAccounts(f.ctx, ["beta", "agent", "guardian"]));
+  const funded = f.names().filter(n => n === "fund").length;
+  await ensureAccounts(f.ctx, ["beta", "agent", "guardian"]);
+  assert.equal(f.names().filter(n => n === "fund").length, funded);
+  assert.equal(f.names().filter(n => n === "mint").length, 1);
+  assert.deepEqual(f.ctx.store.accounts.map(a => a.role).sort(), ["agent", "beta", "guardian"]);
+  const done = f.commands.length;
+  await ensureAccounts(f.ctx, ["beta", "agent", "guardian"]);
+  assert.equal(f.commands.length, done);
+  assert.equal(f.names().filter(n => n === "publishTerms").length, 1);
+  assert.equal(f.names().filter(n => n === "setLenderAllowed").length, 1);
+  const deploy = f.commands.find(c => c.kind === "deploy");
+  assert(deploy?.kind === "deploy");
+  assert.deepEqual(deploy.args, [bill, addr(15), cash, feed, 60n, 600n, 60n, 60n]);
+});
+
+test("the signing hook durably saves exactly the hash of the returned bytes before the sender sees them", async () => {
+  const { checkpointSigner } = await import("./ledger");
+  const { keccak256 } = await import("viem");
+  const original = privateKeyToAccount(generatePrivateKey());
+  let signatures = 0;
+  const order: string[] = [];
+  const fake = {
+    ...original,
+    signTransaction: async () => {
+      signatures++;
+      return "0x123456" as const;
+    },
+  };
+  const tracked = checkpointSigner(fake, id => {
+    assert.equal(id, keccak256("0x123456"));
+    order.push("saved");
+  });
+  assert.equal(await tracked.signTransaction({ to: zeroAddress, value: 1n }), "0x123456");
+  order.push("returned");
+  assert.deepEqual(order, ["saved", "returned"]);
+  assert.equal(signatures, 1);
+  await assert.rejects(
+    checkpointSigner(fake, () => {
+      throw new Error("Disk unavailable");
+    }).signTransaction({ to: zeroAddress, value: 1n }),
+    /Disk unavailable/,
+  );
+});
+
+test("guardian recovery cancels a hold with insufficient remaining term and reclaims an expired hold", async () => {
+  for (const expired of [false, true]) {
+    const f = await fixture();
+    await f.market.execute("agent", { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote });
+    const expiry = f.holds.get(1n)!.expirationTimestamp;
+    f.clock(expiry - f.quote.termDays * 60n - 600n);
+    assert.equal((await f.market.execute("agent", { type: "wait" })).pendingRequestId, 1n);
+    f.clock(expired ? expiry + 1n : expiry - f.quote.termDays * 60n - 599n);
+    const count = f.commands.length;
+    const result = await f.market.execute("agent", { type: "refuse" });
+    assert.equal(result.pendingRequestId, undefined);
+    assert.equal(result.recovered, true);
+    assert.deepEqual(f.names().slice(count), expired ? ["cancelRequest", "reclaimHoldByPartition"] : ["cancelRequest"]);
+    assert.equal(f.holds.get(1n)!.amount, 0n);
+    assert.equal(f.ctx.store.loans.agent.opening, null);
+  }
+});
+
+test("a lender refreshes a consumed or changed allowance before the final policy callback", async () => {
+  for (const current of [0n, 1_500_000n]) {
+    const f = await fixture();
+    await f.market.execute("agent", { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote });
+    await f.market.approveRequest(1n);
+    await assert.rejects(
+      f.market.resumeRequest(1n, async () => {
+        throw new Error("veto");
+      }),
+      /veto/,
+    );
+    f.allowances.set(f.address("alpha"), current);
+    const count = f.commands.length;
+    await f.market.resumeRequest(1n, async () => {
+      assert.equal(f.allowances.get(f.address("alpha")), f.quote.principal);
+    });
+    assert.deepEqual(f.names().slice(count), ["approve", "fillRequest"]);
+  }
+});
+
+test("observation refreshes each resolved lender's terms and liquidity at its pinned head", async () => {
+  const f = await fixture();
+  f.terms.availableCash = 7n;
+  f.terms.published = false;
+  const original = f.ledger.read;
+  f.ledger.read = async (to, abi, name, args, block, caller) => {
+    if (name === "lenderTerms" && args?.[0] === f.address("beta")) throw new Error("unavailable");
+    return original(to, abi, name, args, block, caller);
+  };
+  const second = { ...f.offer, resolvedLender: f.address("beta") };
+  const out = await f.market.observe("agent", [f.offer, second], plan);
+  assert.equal(out.offers[0].chain?.availableCash, 7n);
+  assert.equal(out.offers[0].chain?.published, false);
+  assert.equal(out.offers[1].chain, null);
+  assert.equal(f.offer.chain?.availableCash, 2_000_000n);
+  assert(f.reads.every(r => r.block === 99n));
+});
+
+test("request snapshots that differ from verified quote economics cannot be approved or filled", async () => {
+  for (const guardian of [false, true]) {
+    for (const field of ["haircutBps", "liquidationThresholdBps"] as const) {
+      const f = await fixture();
+      f.terms[field] -= 1n;
+      const action: Action = guardian
+        ? { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote }
+        : { type: "borrow", quote: f.quote };
+      await assert.rejects(f.market.execute("agent", action), /terms|quote/i);
+      assert.deepEqual(f.names(), ["createHoldByPartition", "requestLoan"]);
+      await f.market.execute("agent", { type: "wait" });
+      assert.equal(f.requests.get(1n)?.state, 3);
+      assert.equal(f.holds.get(1n)?.amount, 0n);
+    }
+  }
+});
+
+test("a reader keeps the same loan journal version while a later block's borrow finishes", async () => {
+  const f = await fixture();
+  let resume!: () => void, started!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    resume = resolve;
+  });
+  const reading = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  const read = f.ledger.read;
+  f.ledger.read = async (to, abi, name, args, block, caller) => {
+    if (name === "cashScale") {
+      started();
+      await blocked;
+    }
+    if (name === "getLoan" && block === 99n) return { state: 0 };
+    return read(to, abi, name, args, block, caller);
+  };
+  const observing = f.market.observe("agent", [f.offer], plan);
+  await reading;
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  resume();
+  assert.equal((await observing).loan, null);
+});
+
+test("operation IDs deduplicate overlapping and dropped top-ups and bind all action contents", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote }, "opening");
+  const a = { type: "top-up", loanId: 1n, amount: 10n } as const;
+  const [original, overlap] = await Promise.all([
+    f.market.execute("agent", a, "choice-1"),
+    f.market.execute("agent", a, "choice-1"),
+  ]);
+  assert.deepEqual(overlap.transactionIds, original.transactionIds);
+  assert.equal(f.names().filter(n => n === "topUp").length, 1);
+  const { createMarket } = await import("./market");
+  const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+  assert.deepEqual((await restarted.execute("agent", a, "choice-1")).transactionIds, original.transactionIds);
+  await assert.rejects(restarted.execute("agent", { ...a, amount: 11n }, "choice-1"), /different|bound/i);
+  await restarted.execute("agent", a, "choice-2");
+  assert.equal(f.loans.get(1n)?.principal, f.quote.principal - 20n);
+  assert.equal(restarted.operationStatus("agent", "choice-1"), "complete");
+  assert.equal(restarted.operationStatus("agent", "another"), "unseen");
+  await assert.rejects(restarted.execute("agent", a, ""), /ID/i);
+  await assert.rejects(restarted.payBill("agent", 10n, ""), /ID/i);
+});
+
+test("observation pairs a post-fill head with the completed loan when head acquisition overlaps a borrow", async () => {
+  const f = await fixture();
+  let resume!: () => void, started!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    resume = resolve;
+  });
+  const reading = new Promise<void>(resolve => {
+    started = resolve;
+  });
+  let first = true;
+  f.ledger.block = async () => {
+    if (first) {
+      first = false;
+      started();
+      await blocked;
+    }
+    return { number: f.ctx.store.loans.agent.loanId === "1" ? 100n : 99n, timestamp: 1000n };
+  };
+  const observing = f.market.observe("agent", [f.offer], plan);
+  await reading;
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.reads.length = 0;
+  resume();
+  const input = await observing;
+  assert.equal(input.loan?.id, 1n);
+  assert.equal(input.outstandingPrincipal, f.quote.principal);
+  assert(f.reads.every(r => r.block === 100n));
+});
+
+test("continued loan changes during head acquisition fail closed without reading an incoherent snapshot", async () => {
+  const f = await fixture();
+  let selections = 0;
+  f.ledger.block = async () => {
+    f.ctx.store.loans.agent.loanId = String(++selections);
+    return { number: BigInt(selections), timestamp: 1000n };
+  };
+  await assert.rejects(f.market.observe("agent", [f.offer], plan), /loan.*changed|stable.*observation/i);
+  assert.equal(selections, 2);
+  assert.equal(f.reads.length, 0);
+});
+
+test("a mined fill awaiting its receipt is unobservable until an authorized wait reconciles it", async () => {
+  const { MarketObservationPendingError } = await import("./market");
+  const f = await fixture();
+  f.hide("fillRequest");
+  let release!: () => void, applied!: () => void;
+  const blocked = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const mined = new Promise<void>(resolve => {
+    applied = resolve;
+  });
+  const receipt = f.ledger.receipt;
+  f.ledger.receipt = async hash => {
+    if (f.loans.size === 1) {
+      applied();
+      await blocked;
+    }
+    return receipt(hash);
+  };
+  const borrowing = assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }), /unavailable/i);
+  await mined;
+  try {
+    assert.equal(f.loans.get(1n)?.state, 1);
+    assert.equal(f.ctx.store.loans.agent.loanId, null);
+    const count = f.commands.length,
+      reads = f.reads.length;
+    await assert.rejects(
+      f.market.observe("agent", [f.offer], plan),
+      error => error instanceof MarketObservationPendingError && error.actor === "agent" && error.phase === "filling",
+    );
+    assert.equal(f.commands.length, count);
+    assert.equal(f.reads.length, reads);
+  } finally {
+    release();
+    await borrowing;
+  }
+  f.reveal();
+  const recovered = await f.market.execute("agent", { type: "wait" });
+  assert.equal(recovered.recovered, true);
+  assert.equal((await f.market.observe("agent", [f.offer], plan)).loan?.id, 1n);
+});
+
+test("observation rejects a fill that becomes uncertain while selecting the chain head", async () => {
+  const { MarketObservationPendingError } = await import("./market");
+  const f = await fixture(),
+    block = f.ledger.block;
+  let observing = true;
+  f.hide("fillRequest");
+  f.ledger.block = async () => {
+    if (observing) {
+      observing = false;
+      await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }), /unavailable/i);
+    }
+    return block();
+  };
+  await assert.rejects(
+    f.market.observe("agent", [f.offer], plan),
+    error => error instanceof MarketObservationPendingError && error.phase === "filling",
+  );
+  assert.equal(f.loans.get(1n)?.state, 1);
+  assert.equal(f.ctx.store.loans.agent.loanId, null);
+});
+
+test("a replacement awaiting original-loan settlement keeps observations retryable until settlement", async () => {
+  const { MarketObservationPendingError } = await import("./market");
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.fail("repay");
+  await assert.rejects(
+    f.market.execute("agent", { type: "refinance", loanId: 1n, repayAmount: 900010n, quote: f.quote }),
+  );
+  assert.equal(f.ctx.store.loans.agent.loanId, "1");
+  assert.equal(f.loans.get(2n)?.state, 1);
+  await assert.rejects(
+    f.market.observe("agent", [f.offer], plan),
+    error => error instanceof MarketObservationPendingError && error.phase === "settling",
+  );
+  await f.market.execute("agent", { type: "wait" });
+  assert.equal((await f.market.observe("agent", [f.offer], plan)).loan?.id, 2n);
+});
+
+test("a restarted guardian wait reports only newly resolved approval or allowance receipts once", async () => {
+  const { createMarket } = await import("./market");
+  for (const name of ["approveRequest", "approve"] as const)
+    for (const reverted of [false, true]) {
+      const f = await fixture();
+      await f.market.execute("agent", { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote });
+      if (name === "approve") await f.market.approveRequest(1n);
+      f.hide(name);
+      if (reverted) f.fail(name);
+      if (name === "approveRequest") await assert.rejects(f.market.approveRequest(1n));
+      else await assert.rejects(f.market.resumeRequest(1n));
+      const count = f.commands.length,
+        id = hash(count);
+      const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+      await assert.rejects(restarted.execute("agent", { type: "wait" }));
+      f.reveal();
+      const recovered = await restarted.execute("agent", { type: "wait" });
+      assert.deepEqual(recovered.transactionIds, reverted ? [] : [id]);
+      assert.deepEqual(recovered.failedTransactionIds, reverted ? [id] : undefined);
+      assert.equal(recovered.pendingRequestId, 1n);
+      assert.equal(recovered.recovered, true);
+      assert.deepEqual(await restarted.execute("agent", { type: "refuse" }), {
+        transactionIds: [],
+        pendingRequestId: 1n,
+      });
+      assert.equal(f.commands.length, count);
+    }
+});
+
+test("a new wait discards unsigned standalone top-up or repayment even after a confirmed allowance", async () => {
+  for (const kind of ["top-up", "repay"] as const) {
+    const f = await fixture();
+    await f.market.execute("agent", { type: "borrow", quote: f.quote });
+    f.hide("approve");
+    const a = { type: kind, loanId: 1n, amount: 10n };
+    await assert.rejects(f.market.execute("agent", a, "old-decision"));
+    f.reveal();
+    const count = f.commands.length;
+    const { createMarket } = await import("./market");
+    const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+    const recovered = await restarted.execute("agent", { type: "refuse" });
+    assert.equal(recovered.recovered, true);
+    assert.equal(f.commands.length, count);
+    assert.equal(f.loans.get(1n)?.principal, f.quote.principal);
+    assert.equal(f.loans.get(1n)?.state, 1);
+    assert.equal(restarted.operationStatus("agent", "old-decision"), "cancelled");
+    await restarted.execute("agent", a, "old-decision");
+    assert.equal(f.commands.length, count);
+  }
+});
+
+test("recovery reconciles an already signed standalone transfer without issuing a new one", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  f.hide("topUp");
+  const action = { type: "top-up", loanId: 1n, amount: 10n } as const;
+  await assert.rejects(f.market.execute("agent", action, "signed-top-up"));
+  const count = f.commands.length;
+  await assert.rejects(f.market.execute("agent", { type: "wait" }));
+  assert.equal(f.commands.length, count);
+  f.reveal();
+  const recovered = await f.market.execute("agent", { type: "wait" });
+  assert.equal(recovered.recovered, true);
+  assert.equal(f.market.operationStatus("agent", "signed-top-up"), "complete");
+  assert.deepEqual((await f.market.execute("agent", action, "signed-top-up")).transactionIds, recovered.transactionIds);
+  assert.equal(f.commands.length, count);
+});
+
+test("a restarted wait exposes a newly resolved reverted fill alongside confirmed cleanup IDs", async () => {
+  const f = await fixture();
+  f.fail("fillRequest");
+  f.hide("fillRequest");
+  await assert.rejects(f.market.execute("agent", { type: "borrow", quote: f.quote }, "delayed-revert"));
+  f.reveal();
+  const { createMarket } = await import("./market");
+  const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+  const recovered = await restarted.execute("agent", { type: "wait" });
+  assert.deepEqual(recovered.failedTransactionIds, [hash(4)]);
+  assert.deepEqual(recovered.transactionIds, [hash(1), hash(2), hash(3), hash(5)]);
+  assert.equal(restarted.operationStatus("agent", "delayed-revert"), "cancelled");
+});
+
+test("retrying the original pending operation returns the hold and request evidence after response loss", async () => {
+  const f = await fixture();
+  const action = { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote } as const;
+  const original = await f.market.execute("agent", action, "pending");
+  const repeated = await f.market.execute("agent", action, "pending");
+  assert.deepEqual(repeated.transactionIds, original.transactionIds);
+  assert.deepEqual((await f.market.execute("agent", { type: "wait" })).transactionIds, []);
+  assert.equal(f.commands.length, 2);
+});
+
+test("a restart before the first signature clears stale standalone intent on wait", async () => {
+  const f = await fixture();
+  await f.market.execute("agent", { type: "borrow", quote: f.quote });
+  let disk: Context["store"] | undefined;
+  const read = f.ledger.read;
+  f.ledger.read = async (...args) => {
+    if (args[2] === "getLoan" && !disk) {
+      disk = structuredClone(f.ctx.store);
+      throw new Error("interrupted");
+    }
+    return read(...args);
+  };
+  await assert.rejects(
+    f.market.execute("agent", { type: "top-up", loanId: 1n, amount: 10n }, "unsigned"),
+    /interrupted/,
+  );
+  assert(disk);
+  const { createMarket } = await import("./market");
+  const restarted = createMarket({ ...f.ctx, store: disk });
+  assert.equal(restarted.operationStatus("agent", "unsigned"), "active");
+  const count = f.commands.length;
+  await restarted.execute("agent", { type: "wait" });
+  assert.equal(restarted.operationStatus("agent", "unsigned"), "cancelled");
+  assert.equal(f.commands.length, count);
+});
