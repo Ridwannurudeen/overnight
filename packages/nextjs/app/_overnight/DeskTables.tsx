@@ -29,7 +29,7 @@ export function Lenders({ s }: { s: DashboardState }) {
           <caption className="sr-only">Lender terms, notices and borrower decisions</caption>
           <thead>
             <tr>
-              {["Lender", "Rate and terms", "Announcement", "Agent", "Bot"].map(h => (
+              {["Lender", "Rate and terms", "Announcement", "Agent", "Bot", "Never-callable rule"].map(h => (
                 <th key={h} scope="col">
                   {h}
                 </th>
@@ -48,7 +48,7 @@ export function Lenders({ s }: { s: DashboardState }) {
                       <strong>{percent(o.rate)} annual</strong>
                       <small>
                         {o.term} days maximum · {percent(o.haircut!)} haircut · {percent(o.threshold!)} liquidation
-                        threshold
+                        threshold · {percent(o.floor!)} call floor
                       </small>
                       <small>Limit {money(o.limit!)} cash</small>
                     </>
@@ -63,13 +63,16 @@ export function Lenders({ s }: { s: DashboardState }) {
                     <Verdict value={s.actors[a].decision?.verdicts.find(v => v.name === o.name)} />
                   </td>
                 ))}
+                <td data-label="Never-callable rule">
+                  <Verdict value={s.floorRule?.verdicts.find(v => v.name === o.name)} />
+                </td>
               </tr>
             ))}
             {s.rejected.map((r, i) => (
               <tr key={r.name + i}>
                 <th scope="row">{r.name}</th>
-                <td colSpan={4} data-label="Verification">
-                  Rejected by both · {label(r.reason)}
+                <td colSpan={5} data-label="Verification">
+                  Rejected by all three · {label(r.reason)}
                 </td>
               </tr>
             ))}
@@ -193,6 +196,18 @@ export function History({ s }: { s: DashboardState }) {
               </div>
               <details>
                 <summary>Inputs and verdicts</summary>
+                {r.requestedFloorBps && (
+                  <p>
+                    Requested floor {percent(r.requestedFloorBps)}
+                    {r.lenderDecision && (
+                      <>
+                        {" "}
+                        · {r.lenderDecision.signer} {label(r.lenderDecision.reason)}
+                        {r.lenderDecision.rateBps !== null && <> at {percent(r.lenderDecision.rateBps)}</>}
+                      </>
+                    )}
+                  </p>
+                )}
                 <p>
                   Cash {money(r.inputs.cash)} · Cash due {money(r.inputs.due)} · Free bills {r.inputs.freeBills}
                   {r.inputs.heldBills !== undefined ? " · Held bills " + r.inputs.heldBills : ""} · Bill price{" "}

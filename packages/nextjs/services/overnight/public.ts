@@ -1,5 +1,5 @@
 import { type PublishedRecord, evidenceJson } from "./audit-wire";
-import { decideBot } from "./bot";
+import { decideBot, decideFloorRule } from "./bot";
 import { safeDiscoveryRejection } from "./discovery-reasons";
 import { ApiError, type createPreviewGuard } from "./guard";
 import { MarketObservationChangedError, MarketObservationPendingError, type Observation } from "./observation";
@@ -23,9 +23,10 @@ type Wire<T> = T extends bigint ? string : T extends object ? { [K in keyof T]: 
 function wire<T extends Action | Assessment>(value: T): Wire<T> {
   return JSON.parse(evidenceJson(value)) as Wire<T>;
 }
-function evaluate(actor: Actor, input: PolicyInput) {
+function evaluate(strategy: Actor | "floor", input: PolicyInput) {
   const requirements = new Map<string, NonNullable<VerdictView["collateral"]>>();
-  const d = (actor === "agent" ? decidePolicy : decideBot)(input, (name, threshold, bills, reserve) =>
+  const decide = { agent: decidePolicy, bot: decideBot, floor: decideFloorRule }[strategy];
+  const d = decide(input, (name, threshold, bills, reserve) =>
     requirements.set(name, { threshold: String(threshold), bills: String(bills), reserve: String(reserve) }),
   );
   const choice = "quote" in d.action ? d.action.quote.name : null;
@@ -71,6 +72,7 @@ function offerView(offer: LenderOffer, notice: string | null) {
     rate: terms ? String(terms.rateBps) : null,
     haircut: terms ? String(terms.haircutBps) : null,
     threshold: terms ? String(terms.liquidationThresholdBps) : null,
+    floor: terms ? String(terms.callFloorBps) : null,
     term: terms ? String(terms.maxTermDays) : null,
     limit: terms ? String(terms.maxPrincipal) : null,
     assessment: offer.assessment.status === "assessed" ? null : offer.assessment.reason,
@@ -81,6 +83,7 @@ export type DashboardState = {
   lenders: ReturnType<typeof offerView>[];
   rejected: LoadedOffers["rejected"];
   actors: Record<Actor, ActorView>;
+  floorRule: ActorView["decision"];
   topic: string | null;
   records: PublishedRecord[];
 };
@@ -113,6 +116,7 @@ export function createDashboard(reads: PublicReads, clock: () => number = Date.n
               block: String(o.block),
               decision: directory.issues.length ? null : evaluate(actor, o.input),
             } satisfies ActorView,
+            floorRule: actor === "agent" && !directory.issues.length ? evaluate("floor", o.input) : null,
             offers: o.input.offers,
           };
         } catch (e) {
@@ -128,6 +132,7 @@ export function createDashboard(reads: PublicReads, clock: () => number = Date.n
                   : safeMessage(e, "The position could not be read."),
             ),
             offers: [] as readonly LenderOffer[],
+            floorRule: null,
           };
         }
       }),
@@ -139,6 +144,7 @@ export function createDashboard(reads: PublicReads, clock: () => number = Date.n
       lenders: evidence.map(o => offerView(o, directory.notices[o.name] ?? null)),
       rejected: directory.rejected.map(safeDiscoveryRejection),
       actors: { agent: actors[0].view, bot: actors[1].view },
+      floorRule: actors[0].floorRule,
       ...h.value,
     };
   }

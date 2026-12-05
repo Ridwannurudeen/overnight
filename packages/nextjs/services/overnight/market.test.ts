@@ -1,4 +1,5 @@
 import type { Command, Context, Ledger, Receipt } from "./ledger";
+import type { CheckFill } from "./market";
 import type { Actor, Role } from "./params";
 import { DEMO, cashPlan, lenderParams } from "./params";
 import type { Action, LenderOffer, Quote } from "./types";
@@ -55,6 +56,7 @@ type Loan = {
   accrued: bigint;
   accruedDay: bigint;
   liquidationThresholdBps: bigint;
+  thresholdFloorBps: bigint;
 };
 
 async function fixture() {
@@ -246,6 +248,7 @@ async function fixture() {
               accrued: 0n,
               accruedDay: 0n,
               liquidationThresholdBps: 9900n,
+              thresholdFloorBps: r.thresholdFloorBps,
             });
             const topics = encodeEventTopics({
               abi: overnightRepoAbi,
@@ -314,6 +317,7 @@ async function fixture() {
     rateBps: lenderParams.alpha.rateBps,
     haircutBps: 200n,
     liquidationThresholdBps: 9900n,
+    floorBps: lenderParams.alpha.callFloorBps,
     interest: 3_483n,
     lowestThresholdBps: 9900n,
     requiresApproval: false,
@@ -327,6 +331,7 @@ async function fixture() {
       rateBps: quote.rateBps,
       haircutBps: 200n,
       liquidationThresholdBps: 9900n,
+      callFloorBps: lenderParams.alpha.callFloorBps,
       maxPrincipal: 2_000_000n,
       maxTermDays: 60n,
     },
@@ -341,11 +346,33 @@ async function fixture() {
     assessment,
   };
   const market = createMarket(ctx);
+  const beta = address("beta");
+  const offers = [
+    offer,
+    {
+      ...offer,
+      name: "beta.lenders.eth",
+      resolvedLender: beta,
+      records: {
+        ...offer.records!,
+        lender: beta,
+        rateBps: lenderParams.beta.rateBps,
+        callFloorBps: lenderParams.beta.callFloorBps,
+      },
+      chain: { ...offer.chain!, lender: beta },
+    },
+  ];
   return {
     ctx,
     market: {
       ...market,
-      execute: (actor: Actor, action: Action, id: string = randomUUID()) => market.execute(actor, action, id),
+      execute: (actor: Actor, action: Action, id: string = randomUUID()) =>
+        market.execute(actor, action, id, { offers }),
+      resumeRequest: (id: bigint, validate?: CheckFill) =>
+        market.resumeRequest(id, async (p, accept) => {
+          accept(offers);
+          await validate?.(p, accept);
+        }),
     },
     ledger,
     terms,
@@ -635,7 +662,7 @@ test("a guardian and a lender independently recheck the immutable refinance befo
       collateral: 6n,
       rateBps: 440n,
       termDays: 30n,
-      thresholdFloorBps: 7500n,
+      thresholdFloorBps: 8000n,
       haircutBps: 200n,
       liquidationThresholdBps: 9900n,
     });
@@ -689,6 +716,150 @@ test("pre-approval policy may add back only a currently verifiable, sufficiently
     /hold/i,
   );
   assert.equal(f.commands.length, n);
+});
+
+test("a signer uses its own named terms, enforces the requested floor and returns collateral on refusal", async () => {
+  const { createMarket } = await import("./market");
+  for (const outcome of ["floor-too-high", "rate-too-low", "terms-unavailable", "accepted"] as const) {
+    const f = await fixture(),
+      market = createMarket(f.ctx);
+    const role = outcome === "floor-too-high" || outcome === "accepted" ? "alpha" : "beta";
+    const lender = f.address(role);
+    const own = {
+      ...f.offer,
+      name: role + ".lenders.eth",
+      resolvedLender: lender,
+      records: {
+        ...f.offer.records!,
+        lender,
+        rateBps: role === "alpha" ? 440n : 485n,
+        callFloorBps: role === "alpha" ? 8000n : 9900n,
+      },
+      chain: { ...f.offer.chain!, lender },
+    };
+    const alias = { ...own, name: "delta.lenders.eth", records: { ...own.records, rateBps: 400n } };
+    const quote = {
+      ...f.quote,
+      lender,
+      name: role === "beta" ? alias.name : own.name,
+      rateBps: role === "beta" ? 400n : 500n,
+      floorBps: outcome === "accepted" ? 8000n : 9900n,
+    };
+    const offers = outcome === "terms-unavailable" ? [alias] : [alias, own];
+    const result = await market.execute("agent", { type: "borrow", quote }, "named-lender", { offers });
+    assert.equal(f.requests.get(1n)!.thresholdFloorBps, quote.floorBps);
+    assert.equal(result.lenderDecision?.reason, outcome);
+    assert.equal(result.lenderDecision?.requestedFloorBps, String(quote.floorBps));
+    if (outcome === "accepted") {
+      assert.equal(f.loans.get(1n)!.repoRateBps, 440n);
+      assert.equal(result.lenderDecision?.rateBps, "440");
+    } else {
+      assert.equal(f.loans.size, 0);
+      assert.equal(f.holds.get(1n)!.amount, 0n);
+      assert.equal(f.names().at(-1), "cancelRequest");
+      assert.equal(market.operationStatus("agent", "named-lender"), "cancelled");
+    }
+    const n = f.commands.length;
+    const replay = await market.execute("agent", { type: "borrow", quote }, "named-lender", { offers: [] });
+    assert.deepEqual(replay.lenderDecision, result.lenderDecision);
+    assert.equal(f.commands.length, n);
+  }
+});
+
+test("a guardian refusal survives a lost cancellation receipt and returns all held bills once", async () => {
+  const { createMarket } = await import("./market");
+  const f = await fixture(),
+    market = createMarket(f.ctx);
+  const quote = { ...f.quote, floorBps: 8000n };
+  const action = { type: "request-approval", proposed: "borrow", loanId: null, quote } as const;
+  await market.execute("agent", action, "absent-on-fill", { offers: [f.offer] });
+  await market.approveRequest(1n);
+  f.hide("cancelRequest");
+  await assert.rejects(
+    market.resumeRequest(1n, async (_p, accept) => {
+      accept([]);
+    }),
+  );
+  assert.equal(f.loans.size, 0);
+  f.reveal();
+  const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+  const settled = await restarted.resumeRequest(1n);
+  assert.equal(settled.lenderDecision?.reason, "terms-unavailable");
+  assert(settled.transactionIds.includes(hash(f.names().indexOf("cancelRequest") + 1)));
+  assert.equal(f.holds.get(1n)!.amount, 0n);
+  assert.equal(f.names().filter(n => n === "cancelRequest").length, 1);
+  assert.equal(restarted.operationStatus("agent", "absent-on-fill"), "cancelled");
+});
+test("an immediate admission survives an unknown lender allowance and its subsequent borrower cancellation", async () => {
+  const { createMarket } = await import("./market");
+  const f = await fixture(),
+    market = createMarket(f.ctx);
+  f.fail("approve");
+  f.hide("approve");
+  const a = { type: "borrow", quote: f.quote } as const;
+  await assert.rejects(market.execute("agent", a, "allowance-lost", { offers: [f.offer] }));
+  const store = structuredClone(f.ctx.store);
+  const restarted = createMarket({ ...f.ctx, store });
+  f.reveal();
+  const recovered = await restarted.execute("agent", { type: "wait" });
+  assert.equal(recovered.lenderDecision?.reason, "accepted");
+  assert.equal(recovered.lenderDecision?.rateBps, "440");
+  assert.deepEqual(recovered.failedTransactionIds, [hash(3)]);
+  assert.deepEqual(recovered.transactionIds, [hash(1), hash(2), hash(4)]);
+  assert.equal(f.holds.get(1n)!.amount, 0n);
+  assert.equal(f.loans.size, 0);
+  assert.equal(f.names().filter(n => n === "approve").length, 1);
+});
+test("a guardian fill revert and a crash after cancellation preserve the lender decision and all receipts on replay", async () => {
+  const { createMarket } = await import("./market");
+  const { createFakeScenario } = await import("./fakeMarket");
+  const { approveAndResume, tick } = await import("./run");
+  const f = await fixture(),
+    x = createFakeScenario(100_000_000_000n, "guardian"),
+    read = f.ledger.read;
+  f.ledger.read = async (...args) => {
+    if (args[2] === "mandates") return [f.address("guardian"), DEMO.principalCap, DEMO.maxRateBps, 1n];
+    if (args[2] === "balanceOf" && args[0] === bill)
+      return DEMO.borrowerBills - [...f.holds.values()].reduce((sum, h) => sum + h.amount, 0n);
+    return read(...args);
+  };
+  x.deps.market = createMarket(f.ctx);
+  x.deps.plan = () => cashPlan(1000n);
+  x.deps.offers = async () => ({ offers: [f.offer], notices: { [f.offer.name]: "Calm." }, rejected: [] });
+  const pending = await tick("agent", x.deps, "double-interruption");
+  assert(pending.pendingRequestId);
+  const id = pending.pendingRequestId;
+  f.fail("fillRequest");
+  f.hide("fillRequest");
+  await assert.rejects(approveAndResume(id, x.deps));
+  f.reveal();
+  const save = x.state.update;
+  let crash = true;
+  x.deps.state = {
+    ...x.state,
+    update: fn =>
+      save(s => {
+        fn(s);
+        if (crash && s.requests[String(id)].outcome && f.names().includes("cancelRequest")) {
+          crash = false;
+          throw Error("lost outcome after cancel");
+        }
+      }),
+  };
+  await assert.rejects(approveAndResume(id, x.deps), /lost outcome after cancel/);
+  const count = f.commands.length;
+  x.deps.market = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+  await assert.rejects(approveAndResume(id, x.deps), /operation-cancelled/);
+  assert.equal(f.commands.length, count);
+  const row = (await x.deps.audit.read(25)).find(r => r.actor === "lender" && r.reason === "operation-cancelled")!;
+  assert.equal(row.lenderDecision?.reason, "accepted");
+  assert.equal(row.lenderDecision?.rateBps, "440");
+  for (const [name, status] of [
+    ["fillRequest", "reverted"],
+    ["cancelRequest", "success"],
+  ] as const)
+    assert(row.receipts?.some(([h, s]) => h === hash(f.names().indexOf(name) + 1) && s === status));
+  assert.equal(x.state.read().guardianActive, null);
 });
 
 test("a rejected standalone top-up leaves the actor able to repay on the next decision", async () => {
@@ -992,7 +1163,13 @@ test("a replacement awaiting original-loan settlement keeps observations retryab
       type: "refinance",
       loanId: 1n,
       repayAmount: f.quote.principal + 10n,
-      quote: { ...f.quote, name: "beta.lenders.eth", lender: f.address("beta") },
+      quote: {
+        ...f.quote,
+        name: "beta.lenders.eth",
+        lender: f.address("beta"),
+        rateBps: lenderParams.beta.rateBps,
+        floorBps: lenderParams.beta.callFloorBps,
+      },
     }),
   );
   assert.equal(f.ctx.store.loans.agent.loanId, "1");
@@ -1228,6 +1405,22 @@ test("a guardian refinance with its old loan liquidated during fill records one 
   };
   await assert.rejects(approveAndResume(id, x.deps));
   assert.equal(f.market.operationStatus("agent", "guardian-terminal"), "cancelled");
+  const restarted = createMarket({ ...f.ctx, store: structuredClone(f.ctx.store) });
+  const fill = hash(f.names().lastIndexOf("fillRequest") + 1);
+  const count = f.commands.length;
+  await assert.rejects(restarted.resumeRequest(id), (error: unknown) => {
+    assert(error instanceof Error && "lenderDecision" in error && "transactionIds" in error);
+    assert.deepEqual(error.lenderDecision, {
+      signer: "alpha",
+      name: f.offer.name,
+      requestedFloorBps: "8000",
+      reason: "accepted",
+      rateBps: "440",
+    });
+    assert(Array.isArray(error.transactionIds) && error.transactionIds.includes(fill));
+    return true;
+  });
+  assert.equal(f.commands.length, count);
   assert.equal(x.state.read().guardianActive, null);
   const entries = x.hcs.rows.length;
   await assert.rejects(approveAndResume(id, x.deps));
@@ -1460,7 +1653,8 @@ for (const method of ["approveRequest", "approve"] as const)
         if (method === "approve") await market.approveRequest(r.pendingRequestId);
         f.hide(method);
         if (reverted) f.fail(method);
-        if (method === "approve") await assert.rejects(market.resumeRequest(r.pendingRequestId));
+        if (method === "approve")
+          await assert.rejects(market.resumeRequest(r.pendingRequestId, async (_p, accept) => accept([f.offer])));
         else await assert.rejects(market.approveRequest(r.pendingRequestId));
         const commands = f.commands.length,
           receipt = hash(commands);

@@ -20,6 +20,7 @@ export type OfferRecords = {
   rateBps: bigint;
   haircutBps: bigint;
   liquidationThresholdBps: bigint;
+  callFloorBps: bigint;
   maxPrincipal: bigint;
   maxTermDays: bigint;
 };
@@ -50,6 +51,7 @@ export type OpenLoan = {
   accrued: bigint;
   accruedDay: bigint;
   liquidationThresholdBps: bigint;
+  floorBps: bigint;
   pendingThreshold: ThresholdChange | null;
   assessment: Assessment;
 };
@@ -114,6 +116,7 @@ export type Quote = {
   rateBps: bigint;
   haircutBps: bigint;
   liquidationThresholdBps: bigint;
+  floorBps: bigint;
   interest: bigint;
   lowestThresholdBps: bigint;
   requiresApproval: boolean;

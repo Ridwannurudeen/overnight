@@ -40,7 +40,8 @@ function recordsFile(): LenderRecords {
       if (!(endpointProtocols as readonly string[]).includes(protocol) || typeof endpoint !== "string") throw new Error("Use string a2a, mcp or web agent endpoints");
     }
   }
-  const records = { ...data, maxPrincipalCents: BigInt(data.maxPrincipalCents) } as unknown as LenderRecords;
+  if (data.callFloorBps !== undefined && typeof data.callFloorBps !== "number") throw new Error("callFloorBps must be a JSON number");
+  const records = { ...data, callFloorBps: data.callFloorBps ?? data.liquidationThresholdBps, maxPrincipalCents: BigInt(data.maxPrincipalCents) } as unknown as LenderRecords;
   textRecords(records);
   return records;
 }

@@ -104,6 +104,11 @@ export async function logStage(
     event,
     action,
     reason,
+    ...(status?.lenderDecision
+      ? { requestedFloorBps: status.lenderDecision.requestedFloorBps, lenderDecision: status.lenderDecision }
+      : "quote" in decision.action
+        ? { requestedFloorBps: String(decision.action.quote.floorBps) }
+        : {}),
     verdicts: [
       ...verdicts.map(v => [v.name, v.reason] as [string, string]),
       ...rejected.map(v => [v.name, v.reason] as [string, string]),
@@ -164,6 +169,7 @@ function binding(d: Decision) {
 function success(r: Execution, reason: string): Outcome {
   return {
     reason,
+    ...(r.lenderDecision ? { lenderDecision: r.lenderDecision } : {}),
     tx: r.transactionIds,
     reverted: r.failedTransactionIds ?? [],
     pending: null,
@@ -192,6 +198,7 @@ export function failure(e: unknown): Outcome {
             : "MarketExecutionFailed";
   return {
     reason,
+    ...(known?.lenderDecision ? { lenderDecision: known.lenderDecision } : {}),
     ...(known?.recoveryOf ? { recoveryOf: known.recoveryOf } : {}),
     tx: known?.transactionIds ?? [],
     reverted: [
@@ -214,6 +221,7 @@ function partialIntent(r: Execution): MarketExecutionError {
 }
 function executionError(o: Outcome): MarketExecutionError {
   const e = new MarketExecutionError(o.reason);
+  e.lenderDecision = o.lenderDecision;
   e.transactionIds = o.tx;
   e.recoveryOf = o.recoveryOf;
   e.failedTransactionIds = o.reverted;
@@ -224,6 +232,7 @@ function executionError(o: Outcome): MarketExecutionError {
 function exposed(out: Outcome): Execution {
   return {
     transactionIds: [...out.tx],
+    ...(out.lenderDecision ? { lenderDecision: out.lenderDecision } : {}),
     ...(out.recoveryOf ? { recoveryOf: out.recoveryOf } : {}),
     ...(out.reverted.length ? { failedTransactionIds: out.reverted } : {}),
     ...(out.request ? { pendingRequestId: BigInt(out.request) } : {}),
@@ -295,6 +304,7 @@ async function advanceTick(id: string, deps: RunDeps, state: RunState): Promise<
           } else r = recovered;
         } else
           r = await deps.market.execute(j.actor, decision.action, id, {
+            offers: decision.inputs.offers,
             source: j.recoverySource,
             beforeRecovery: source => {
               state.update(s => {
@@ -502,6 +512,7 @@ export async function scenarioStep(
 ) {
   const state = deps.state;
   return exclusive(state.key, async () => {
+    state.read();
     await deps.audit.flush();
     await recoverActiveTick(deps, state);
     const s = state.read();
@@ -532,8 +543,8 @@ export async function tick(
 ): Promise<TickResult> {
   const state = deps.state ?? createScenarioState(RUN_FILE);
   return exclusive(state.key, async () => {
-    await deps.audit.flush();
     let s = state.read();
+    await deps.audit.flush();
     const id = eventIdSchema.parse(operationId ?? randomUUID());
     if (id.length > 90) throw Error("Decision operation ID exceeds 90 characters.");
     const bound = s.jobs[id];
@@ -577,6 +588,7 @@ function validatePending(
     p.principal !== expected.principal ||
     p.collateral !== expected.collateral ||
     p.rateBps !== expected.rateBps ||
+    p.thresholdFloorBps !== expected.floorBps ||
     p.termDays !== expected.termDays ||
     p.oldLoanId !== oldId ||
     p.haircutBps !== expected.haircutBps ||
@@ -613,6 +625,7 @@ function validatePending(
     q.name !== expected.name ||
     q.principal !== p.principal ||
     q.rateBps !== p.rateBps ||
+    q.floorBps !== p.thresholdFloorBps ||
     q.haircutBps !== p.haircutBps ||
     q.liquidationThresholdBps !== p.liquidationThresholdBps ||
     q.termDays > p.termDays ||
@@ -639,7 +652,11 @@ async function advanceApproval(requestId: bigint, deps: RunDeps, state: RunState
     action = original.action;
   if (!("quote" in action)) throw Error("Guardian record has no original credit proposal.");
   const id = memo.source + "/guardian/" + key;
-  const validate = async (p: PendingRequest, stage: "approvalEvidence" | "fillEvidence") => {
+  const validate = async (
+    p: PendingRequest,
+    stage: "approvalEvidence" | "fillEvidence",
+    accept?: (offers: PolicyInput["offers"]) => void,
+  ) => {
     if (p.actor !== memo.actor || p.requestId !== requestId) throw Error("Guardian request identity changed.");
     const fresh = await snapshot(p.actor, deps),
       current = unpack(p.actor, fresh).decision.inputs;
@@ -654,6 +671,7 @@ async function advanceApproval(requestId: bigint, deps: RunDeps, state: RunState
     state.update(s => {
       s.requests[key][stage] = evidence;
     });
+    accept?.(current.offers);
     validatePending(
       p,
       action.quote,
@@ -729,10 +747,14 @@ async function advanceApproval(requestId: bigint, deps: RunDeps, state: RunState
   if (!memo.outcome) {
     let o: Outcome;
     try {
-      o = success(
-        await deps.market.resumeRequest(requestId, p => validate(p, "fillEvidence")),
-        "guardian-request-settled",
-      );
+      const settled = await deps.market.resumeRequest(requestId, (p, accept) => validate(p, "fillEvidence", accept));
+      o = success(settled, "guardian-request-settled");
+      if (deps.market.operationStatus(memo.actor, memo.source) === "cancelled") {
+        o.error = true;
+        o.reason = "operation-cancelled";
+        if (settled.lenderDecision && settled.lenderDecision.reason !== "accepted")
+          o.failureReason = settled.lenderDecision.reason;
+      }
     } catch (e) {
       o = failure(e);
       if (deps.market.operationStatus(memo.actor, memo.source) === "cancelled") {
@@ -777,8 +799,8 @@ export async function approveAndResume(requestId: bigint, deps: RunDeps): Promis
   const state = deps.state ?? createScenarioState(RUN_FILE),
     key = String(requestId);
   return exclusive(state.key, async () => {
-    await deps.audit.flush();
     const s = state.read();
+    await deps.audit.flush();
     if (s.activeStep) await advanceScenarioStep(s.activeStep, deps, state);
     if (s.active) await advanceTick(s.active, deps, state);
     if (s.guardianActive && s.guardianActive !== key) await advanceApproval(BigInt(s.guardianActive), deps, state);

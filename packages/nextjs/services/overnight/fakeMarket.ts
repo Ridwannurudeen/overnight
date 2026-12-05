@@ -1,6 +1,14 @@
 import { createAudit, evidenceJson } from "./audit";
 import { fakeHcs } from "./fakeAudit";
-import type { CheckPendingRequest, Execution, MarketPort, PendingRequest } from "./market";
+import { type LenderDecision, LenderRefusal, signingTerms } from "./lender";
+import type {
+  CheckFill,
+  CheckPendingRequest,
+  Execution,
+  MarketPort,
+  PendingRequest,
+  RecoveryCheckpoint,
+} from "./market";
 import type { LoadedOffers } from "./offers";
 import { type Actor, type CashPlan, DEMO, type Role, alphaNotice, lenderParams, lenders } from "./params";
 import { interest, loanDebt, verificationProblem } from "./policy";
@@ -99,6 +107,7 @@ export class FakeMarket implements MarketPort {
           rateBps: t.rateBps,
           haircutBps: t.haircutBps,
           liquidationThresholdBps: t.liquidationThresholdBps,
+          callFloorBps: t.callFloorBps,
           maxPrincipal: DEMO.maxPrincipalCents,
           maxTermDays: DEMO.maxTermDays,
         },
@@ -171,6 +180,8 @@ export class FakeMarket implements MarketPort {
         .reduce((s, l) => s + l.principal, 0n) + q.principal;
     if (total > DEMO.principalCap || q.rateBps > DEMO.maxRateBps || !this.balances.has(q.lender))
       throw Error("MandateCapExceeded");
+    const signer = lenders.find(l => wallet[l] === q.lender)!;
+    if (q.floorBps <= 0n || q.floorBps > lenderParams[signer].chainThresholdBps) throw Error("BadParameters");
     const capacity = (this.price * q.collateral * (10000n - q.haircutBps)) / 10000n;
     if (q.principal * DEMO.cashScale > capacity) throw Error("ExceedsCapacity");
   }
@@ -198,6 +209,7 @@ export class FakeMarket implements MarketPort {
       accrued: 0n,
       accruedDay: 0n,
       liquidationThresholdBps: q.liquidationThresholdBps,
+      floorBps: q.floorBps,
       pendingThreshold: null,
       assessment: calm,
     });
@@ -218,9 +230,16 @@ export class FakeMarket implements MarketPort {
     const op = this.operations.get(actor + "/" + id);
     if (!op) return "unseen" as const;
     const rid = op.result.pendingRequestId;
+    const decision = rid === undefined ? op.result.lenderDecision : this.requests.get(rid)?.result?.lenderDecision;
+    if (decision && decision.reason !== "accepted") return "cancelled" as const;
     return rid !== undefined && !this.requests.get(rid)?.result ? ("active" as const) : ("complete" as const);
   }
-  async execute(actor: Actor, a: Action, operationId?: string): Promise<Execution> {
+  private admission(q: Quote, offers: readonly LenderOffer[]) {
+    const signer = lenders.find(l => wallet[l] === q.lender);
+    if (!signer) throw Error("UnknownLender");
+    return signingTerms(offers, signer, q.lender, contract, { maxRateBps: q.rateBps, thresholdFloorBps: q.floorBps });
+  }
+  async execute(actor: Actor, a: Action, operationId?: string, options?: RecoveryCheckpoint): Promise<Execution> {
     if (a.type === "wait" || a.type === "refuse") {
       const p = [...this.requests.values()].find(r => r.actor === actor && !r.result);
       return { transactionIds: [], ...(p ? { pendingRequestId: p.id } : {}) };
@@ -231,6 +250,18 @@ export class FakeMarket implements MarketPort {
       old = this.operations.get(key);
     if (old) {
       if (old.binding !== binding) throw Error("Operation binding mismatch.");
+      const id = old.result.pendingRequestId;
+      const request = id === undefined ? undefined : this.requests.get(id);
+      if (request?.result)
+        return {
+          ...request.result,
+          recovered: true,
+          transactionIds: [
+            ...old.result.transactionIds,
+            ...(request.hash ? [request.hash] : []),
+            ...request.result.transactionIds,
+          ],
+        };
       return { ...old.result, recovered: true };
     }
     const result: Execution = { transactionIds: [] };
@@ -253,9 +284,17 @@ export class FakeMarket implements MarketPort {
         result.pendingRequestId = id;
       } else {
         if (q.principal > this.limits[actor]) throw Error("GuardianApprovalRequired");
-        result.transactionIds.push(this.hash("lender-approve"), this.open(actor, q));
-        if (a.type === "refinance")
-          result.transactionIds.push(this.hash("borrower-approve"), this.repay(actor, a.loanId));
+        const admission = this.admission(q, options?.offers ?? (await this.offers()).offers);
+        result.lenderDecision = admission;
+        if (admission.reason !== "accepted") result.transactionIds.push(this.hash("cancelRequest"));
+        else {
+          result.transactionIds.push(
+            this.hash("lender-approve"),
+            this.open(actor, { ...q, rateBps: BigInt(admission.rateBps!) }),
+          );
+          if (a.type === "refinance")
+            result.transactionIds.push(this.hash("borrower-approve"), this.repay(actor, a.loanId));
+        }
       }
     } else if (a.type === "repay")
       result.transactionIds.push(this.hash("borrower-approve"), this.repay(actor, a.loanId));
@@ -303,7 +342,7 @@ export class FakeMarket implements MarketPort {
       collateral: q.collateral,
       rateBps: q.rateBps,
       termDays: q.termDays,
-      thresholdFloorBps: DEMO.thresholdFloorBps,
+      thresholdFloorBps: q.floorBps,
       haircutBps: q.haircutBps,
       liquidationThresholdBps: q.liquidationThresholdBps,
     };
@@ -315,14 +354,29 @@ export class FakeMarket implements MarketPort {
     r.approved = true;
     return (r.hash = this.hash("guardian-approve"));
   }
-  async resumeRequest(id: bigint, validate?: CheckPendingRequest) {
+  async resumeRequest(id: bigint, validate?: CheckFill) {
     const r = this.request(id);
     if (r.result) return { ...r.result, recovered: true };
     if (!r.approved) throw Error("GuardianApprovalRequired");
-    await validate?.(this.projection(r));
-    const tx = [this.hash("lender-approve"), this.open(r.actor, r.action.quote, r.expiry)];
+    let decision: LenderDecision | undefined;
+    const accept = (offers: readonly LenderOffer[]) => {
+      decision = this.admission(r.action.quote, offers);
+      if (decision.reason !== "accepted") throw new LenderRefusal(decision.reason);
+    };
+    try {
+      if (validate) await validate(this.projection(r), accept);
+      else accept((await this.offers()).offers);
+      if (!decision) accept([]);
+    } catch (e) {
+      if (!(e instanceof LenderRefusal)) throw e;
+      return (r.result = { transactionIds: [this.hash("cancelRequest")], lenderDecision: decision! });
+    }
+    const tx = [
+      this.hash("lender-approve"),
+      this.open(r.actor, { ...r.action.quote, rateBps: BigInt(decision!.rateBps!) }, r.expiry),
+    ];
     if (r.action.loanId !== null) tx.push(this.hash("borrower-approve"), this.repay(r.actor, r.action.loanId));
-    return (r.result = { transactionIds: tx });
+    return (r.result = { transactionIds: tx, lenderDecision: decision! });
   }
   effect(id: string, binding: string, apply: () => void, name: string) {
     const old = this.effects.get(id);
@@ -354,8 +408,7 @@ export class FakeMarket implements MarketPort {
       () => {
         if (l?.state !== "open" || l.lender !== wallet[role]) throw Error("NotLender");
         if (at < this.now + DEMO.minNoticeSeconds) throw Error("NoticeTooShort");
-        if (threshold < DEMO.thresholdFloorBps || threshold >= l.liquidationThresholdBps)
-          throw Error("ThresholdNotLower");
+        if (threshold < l.floorBps || threshold >= l.liquidationThresholdBps) throw Error("ThresholdNotLower");
         l.pendingThreshold = { thresholdBps: threshold, effectiveAt: at };
       },
       "margin-call",

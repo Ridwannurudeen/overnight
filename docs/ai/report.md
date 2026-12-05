@@ -678,3 +678,62 @@ Unverified: all new values on real ATS/HTS, actual model behavior and live
 spend/latency. The call-floor lender acceptance and third comparison are6c.2,
 not features of this commit. No real-network signing, push, deployment or
 submission occurred. Next:6c.2, then6d andE0 in the agreed order.
+
+## 2026-12-05 — Task 6c.2 callable desks and lender acceptance
+
+Added the ENS call-floor key, canonical bounds and missing-record default to
+the threshold. Alpha publishes8000; beta/gamma9900. Quotes, immutable openings,
+actual/fake requests, loans and guardian validation carry the selected floor;
+the global floor is removed. The signing lender independently selects its own
+first-label name from the actual signing snapshot, checks identity and terms,
+refuses unavailable/too-high-floor/too-low-rate requests and fills at its own
+advertised rate. Borrower-selected address aliases cannot supply signing terms.
+
+Requested floor, actual accepted rate/refusal and successful/reverted/pending
+receipt evidence survive allowance failures, cancellation, cleared openings,
+guardian settlement races and repeated interruptions. Refusals cancel/refund;
+the original guardian borrower-validation failures remain separate. Incompatible
+pre-floor decision journals/openings fail closed with prior9be25a1 recovery
+guidance and unchanged bytes. New decision journals arev2; no floor or proof is
+invented. No funded pre-upgrade Overnight run is known.
+
+The pure floor-rule comparison uses every desk's floor now and is displayed
+beside agent/bot verdicts. It has no executable actor. T3/T4/T5 cover trap and
+actual calm-bulletin preview, correct floors/costs, copied Beta address at400,
+missing own Beta name, Alpha9900 cancellation, and Alpha8000 filling at440 even
+under a higher request cap. Fake request bounds and final replay match the
+contract. Independent source and visual reviews APPROVE after test-first fixes;
+see prompts/6c2-cold-review.md, prompts/6c2-ens-timeout.md and
+reviews/6c2-cold-review.md.
+
+Main process passed web/ENS types, Next lint, explicit service/UI ESLint,
+**249/249 serial web tests** with zero skips/cancels, production build, isolated
+Forge build and **142 tests** plus one existing Hedera-only skip. Full ENS final
+**36/36**, zero skips/cancels,222.10s:22 fork scenarios at12276236,
+56 local transactions,12826277 gas. Anvil63320 exited. Forge temporary child
+configuration/directory were removed. Browser actual-unconfigured and labelled
+synthetic checks passed1440/375/320 with scrollWidth=clientWidth, three comparison
+cells and no page errors. Main visually inspected desktop/mobile; independent
+visual review approved retained sections and labels. QA server68724 exited,
+port3000 was free and browser closed. No real model call or signing was enabled.
+
+Two preceding ENS failures are retained. Run1 reached the unchanged300s parent
+deadline during stale-unbroadcast-reveal after interrupted registration took
+81.56s. No specific failed assertion or stalled operation was captured, so its
+cause remains unattributed. A fresh solver reviewed source and approved bounded,
+failure-only test diagnostics without changing assertions or durability. Run2
+passed both registration cases but spent149.25s in isolation's receipt waiter.
+At the deadline, the exact transaction and reverted receipt were already mined
+at12276207, with latest/pending nonce5/5. Only unchanged-head polling remained.
+Installed viem2.58.10 rereads receipts on new emitted heads; the trace establishes
+that waiting pattern, not the exact first missed response. The test-only fix
+polls the original receipt hash every250ms under the same parent signal, retries
+only receipt-not-found, and verifies real hash/status/canonical block plus B's
+unchanged records after hiding one genuine response. No send/mining step,
+production registration code, SDK or300s limit changed. Run3 passed the full
+suite; isolation3.617s, expiry5.507s. Both changes received static approval before
+their reruns; no blind timeout retry or skipped assertion is claimed as a fix.
+
+Unverified: real lender records, real ATS cancellation/refund, actual model
+accuracy and all funded outcomes. No network signing go, push, deployment or
+submission occurred. Next:6d notices, then mandatoryE0 and the8a/9a/8b sequence.

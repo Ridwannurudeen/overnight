@@ -10,6 +10,7 @@ const records: LenderRecords = {
   rateBps: 450,
   haircutBps: 2000,
   liquidationThresholdBps: 9900,
+  callFloorBps: 8000,
   maxPrincipalCents: 9007199254740993n,
   maxTermDays: 30,
   repaymentPreference: "USDC on Hedera testnet",
@@ -32,6 +33,7 @@ test("terms retain exact cents and standard Hedera/agent records", () => {
 
 test("missing, malformed and out-of-range text records fail closed", () => {
   for (const key of Object.values(keys)) {
+    if (key === keys.callFloorBps) continue;
     const texts = textRecords(records);
     delete texts[key];
     assert.throws(() => parseRecords(texts, encodeHederaAccount(records.hederaAccountId), records.lendingContract), /Missing required/);
@@ -44,10 +46,22 @@ test("missing, malformed and out-of-range text records fail closed", () => {
 test("terms include the liquidation threshold", () => {
   const key = "xyz.gudman.overnight.threshold-bps";
   for (const threshold of [1, 9900, 10000]) {
-    const texts = textRecords({ ...records, liquidationThresholdBps: threshold });
+    const texts = textRecords({ ...records, liquidationThresholdBps: threshold, callFloorBps: threshold });
     assert.equal(texts[key], String(threshold));
     assert.equal(parseRecords(texts, encodeHederaAccount(records.hederaAccountId), records.lendingContract).liquidationThresholdBps, threshold);
   }
+});
+
+test("an absent call floor defaults to the threshold; explicit floors must be canonical and within it", () => {
+  const key = "xyz.gudman.overnight.call-floor-bps";
+  const texts = textRecords({ ...records, callFloorBps: 8000 });
+  const read = (v: Record<string, string>) => parseRecords(v, encodeHederaAccount(records.hederaAccountId), records.lendingContract).callFloorBps;
+  assert.equal(texts[key], "8000");
+  assert.equal(read(texts), 8000);
+  delete texts[key];
+  assert.equal(read(texts), 9900);
+  assert.equal(read({ ...texts, [key]: "" }), 9900);
+  for (const value of ["0", "9901", "-1", "01", "1.5", " "]) assert.throws(() => read({ ...texts, [key]: value }), /call-floor-bps/);
 });
 
 test("missing or out-of-range threshold fails closed", () => {

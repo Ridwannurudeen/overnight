@@ -67,6 +67,7 @@ const chooseLender = (
   });
 async function finish(d: ScenarioDeps) {
   await exclusive(d.state.key, async () => {
+    current(d);
     await d.audit.flush();
     d.state.update(s => {
       s.scenario!.done = true;
@@ -124,6 +125,7 @@ export async function runGuardian(d: ScenarioDeps) {
     await d.waitUntil(position.loan.openedAt + DEMO.secondsPerDay);
   }
   await exclusive(d.state.key, async () => {
+    current(d, "guardian");
     await d.audit.flush();
     d.state.update(s => {
       const list = s.scenario!.actors.agent.bills;

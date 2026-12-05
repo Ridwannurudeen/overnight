@@ -19,6 +19,7 @@ const terms: LenderTerms = {
   rateBps: 440,
   haircutBps: 200,
   liquidationThresholdBps: 9_900,
+  callFloorBps: 8_000,
   maxPrincipalCents: 2_000_000n,
   maxTermDays: 60,
   notice: "Unchanged terms.",
@@ -88,6 +89,7 @@ test("a matching lender becomes an offer with chain terms and assessment", async
     rateBps: 440n,
     haircutBps: 200n,
     liquidationThresholdBps: 9_900n,
+    callFloorBps: 8_000n,
     maxPrincipal: 2_000_000n,
     maxTermDays: 60n,
   });

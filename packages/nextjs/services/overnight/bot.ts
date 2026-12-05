@@ -20,3 +20,20 @@ export function decideBot(input: PolicyInput, explain?: ExplainCollateral): Deci
   const result = decidePolicy(observed, explain);
   return { ...result, inputs: input };
 }
+
+export function decideFloorRule(input: PolicyInput, explain?: ExplainCollateral): Decision {
+  const atFloor = (floor?: bigint): Assessment => ({
+    status: "assessed",
+    confidenceBps: 10_000,
+    avoid: false,
+    reason: "Assumes each desk calls to its published floor.",
+    rateBps: null,
+    marginCalls: floor ? [{ thresholdBps: floor, effectiveAt: input.now }] : [],
+  });
+  const observed = {
+    ...input,
+    offers: input.offers.map(o => ({ ...o, assessment: atFloor(o.records?.callFloorBps) })),
+    loan: input.loan ? { ...input.loan, assessment: atFloor(input.loan.floorBps) } : null,
+  };
+  return { ...decidePolicy(observed, explain), inputs: input };
+}

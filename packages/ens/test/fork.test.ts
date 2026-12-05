@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import childProcess, { spawn, spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +12,7 @@ import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
 import {
   BaseError, createPublicClient, createTestClient, createWalletClient, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeErrorResult,
-  encodeFunctionData, encodeFunctionResult, ExecutionRevertedError, http, isAddressEqual, keccak256, padHex, parseEther, parseTransaction, toHex, TransactionNotFoundError, zeroAddress, zeroHash, type Address, type Hex,
+  encodeFunctionData, encodeFunctionResult, ExecutionRevertedError, http, isAddressEqual, keccak256, padHex, parseEther, parseTransaction, toHex, TransactionNotFoundError, TransactionReceiptNotFoundError, zeroAddress, zeroHash, type Address, type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
@@ -22,6 +25,7 @@ import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
 
 test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolation", { timeout: 300000 }, async t => {
+  const started = Date.now();
   if (existsSync(".fork-evidence.json")) unlinkSync(".fork-evidence.json");
   const portServer = createServer();
   portServer.listen(0, "127.0.0.1");
@@ -45,30 +49,137 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     if (stderr.length === 8) stderr.shift();
     stderr.push([...new Set(tokens)].join(",") || "unclassified");
   });
-  let isolation: { stage: string; since: number; address: Address } | undefined;
+  let stage = "setup/choose fork and launch", since = started, complete = false;
+  let sender: Address | undefined, probeHash: Hex | undefined, nonceBefore: number | undefined;
+  const timing = () => ({ count: 0, totalMs: 0, maxMs: 0 });
+  const totals: Record<string, ReturnType<typeof timing>> = {};
+  type Sample = { name: string; ms: number };
+  let privateStageMs = 0;
+  const stages: (Sample & { privateMs: number })[] = [], recent: Sample[] = [], slowest: Sample[] = [];
+  const active = new Set<{ name: string; at: number }>();
+  const commitment = { advances: 0, seconds: 0, lastBlockTime: "", lastCommittedAt: "" };
+  let lastRpc = "none";
+  function mark(name: string) {
+    if (stages.length < 96) stages.push({ name: stage, ms: Date.now() - since, privateMs: privateStageMs });
+    privateStageMs = 0;
+    stage = name;
+    since = Date.now();
+  }
+  function begin(name: string) {
+    const row = totals[name] ??= timing();
+    const item = { name, at: Date.now() }, phase = stage;
+    row.count++;
+    if (active.size < 32) active.add(item);
+    return () => {
+      const ms = Date.now() - item.at;
+      active.delete(item);
+      row.totalMs += ms;
+      row.maxMs = Math.max(row.maxMs, ms);
+      if (name === "private.read" || name === "private.write") privateStageMs += ms;
+      const sample = { name: phase + "/" + name, ms };
+      recent.push(sample);
+      if (recent.length > 6) recent.shift();
+      slowest.push(sample);
+      slowest.sort((a, b) => b.ms - a.ms);
+      if (slowest.length > 6) slowest.pop();
+    };
+  }
+  // Record only fixed method names. Never retain RPC parameters, helper input or returned transaction bytes.
+  const methods = new Set("eth_chainId eth_call eth_getBalance eth_getCode eth_blockNumber eth_getBlockByNumber eth_getBlockByHash eth_getTransactionCount eth_getTransactionByHash eth_getTransactionReceipt eth_gasPrice eth_maxPriorityFeePerGas eth_feeHistory eth_estimateGas eth_fillTransaction eth_sendRawTransaction eth_getLogs anvil_setBalance anvil_mine evm_increaseTime evm_mine evm_setNextBlockTimestamp".split(" "));
+  const originalFetch = globalThis.fetch, loopback = new URL(rpcUrl).href;
+  // Fetch resolves at headers. Observe the original HTTP request through its last byte or transport error.
+  const fetchTiming = new AsyncLocalStorage<{ end: () => void; bound: boolean }>();
+  const pendingHttp = new WeakMap<object, () => void>();
+  let httpCount = 0;
+  function httpStart(message: unknown) {
+    const context = fetchTiming.getStore();
+    if (context && !context.bound && httpCount < 32) {
+      context.bound = true;
+      httpCount++;
+      pendingHttp.set((message as { request: object }).request, context.end);
+    }
+  }
+  function httpEnd(message: unknown) {
+    const request = (message as { request: object }).request;
+    const end = pendingHttp.get(request);
+    if (end) { pendingHttp.delete(request); httpCount--; end(); }
+  }
+  subscribe("undici:request:create", httpStart);
+  subscribe("undici:request:trailers", httpEnd);
+  subscribe("undici:request:error", httpEnd);
+  globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if ((url !== rpcUrl && url !== loopback) || typeof init?.body !== "string") return originalFetch(input, init);
+    const method = /"method"\s*:\s*"([a-zA-Z0-9_]{1,48})"/.exec(init.body)?.[1];
+    lastRpc = method && methods.has(method) ? method : "other";
+    const context = { end: begin("rpc." + lastRpc), bound: false };
+    try { return await fetchTiming.run(context, () => originalFetch(input, init)); }
+    finally { if (!context.bound) context.end(); }
+  };
+  const originalSpawn = childProcess.spawnSync;
+  if (process.platform === "win32") {
+    const shell = join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
+    childProcess.spawnSync = new Proxy(originalSpawn, { apply(target, self, args) {
+      const mode = (args[2] as SpawnSyncOptions | undefined)?.env?.OVERNIGHT_PRIVATE_MODE;
+      if (args[0] !== shell || (mode !== "read" && mode !== "write")) return Reflect.apply(target, self, args);
+      const end = begin("private." + mode);
+      try { return Reflect.apply(target, self, args); } finally { end(); }
+    } });
+    syncBuiltinESMExports();
+  }
+  const actions = new Set("call getBlock getBlockNumber getChainId getCode getTransaction getTransactionCount getTransactionReceipt waitForTransactionReceipt readContract simulateContract prepareTransactionRequest signTransaction sendRawTransaction sendTransaction setBalance increaseTime mine setNextBlockTimestamp".split(" "));
+  function observe<C extends object>(client: C, group: "client" | "wallet" | "fork"): C {
+    return new Proxy(client, { get(target, key, receiver) {
+      const fn: unknown = Reflect.get(target, key, receiver);
+      if (typeof key !== "string" || !actions.has(key) || typeof fn !== "function") return fn;
+      return async (...args: unknown[]) => {
+        const arg = args[0] as { hash?: Hex; functionName?: string } | undefined;
+        const readTime = key === "readContract" && arg?.functionName === "commitmentAt";
+        const end = begin(group + "." + key + (readTime ? ".commitmentAt" : ""));
+        if ((key === "getTransaction" || key === "getTransactionReceipt" || key === "waitForTransactionReceipt") && arg?.hash && /^0x[0-9a-f]{64}$/i.test(arg.hash)) probeHash = arg.hash;
+        try {
+          const result: unknown = await Reflect.apply(fn, target, args);
+          if (readTime && typeof result === "bigint") commitment.lastCommittedAt = String(result);
+          if (key === "getBlock" && result && typeof result === "object" && "timestamp" in result && typeof result.timestamp === "bigint") commitment.lastBlockTime = String(result.timestamp);
+          if ((key === "sendTransaction" || key === "sendRawTransaction") && typeof result === "string" && /^0x[0-9a-f]{64}$/i.test(result)) probeHash = result as Hex;
+          return result;
+        } finally { end(); }
+      };
+    } });
+  }
   let attackHash: Hex;
   let diagnostic: Promise<void> | undefined;
-  function reportIsolation() {
-    if (!isolation || diagnostic) return diagnostic;
-    const { stage, since, address } = isolation;
-    const hash = /^0x[0-9a-f]{64}$/i.test(attackHash ?? "") ? attackHash : undefined;
-    process.stderr.write(`ENS fork block ${forkBlock} | isolation ${stage} | elapsed ${Date.now() - since} ms | transaction ${hash ?? "not returned"}\n`);
+  function reportFailure() {
+    if (complete || diagnostic) return diagnostic;
+    const at = Date.now(), hash = probeHash, address = sender, signals = stderr.join(" / ") || "none";
+    process.stderr.write("ENS fork timings " + JSON.stringify({
+      stage, stageMs: at - since, inFlight: [...active].map(x => ({ name: x.name, ms: at - x.at })),
+      lastRpc, lastRpcTiming: totals["rpc." + lastRpc], privateHelper: { read: totals["private.read"], write: totals["private.write"], stageMs: privateStageMs },
+      forkBlock: String(forkBlock), elapsedMs: at - started, commitment, nonceBefore, transactionKnown: Boolean(hash),
+      recentStages: stages.slice(-8), slowStages: [...stages].sort((a, b) => b.ms - a.ms).slice(0, 6), recent, slowest,
+      slowTotals: Object.fromEntries(Object.entries(totals).sort(([, a], [, b]) => b.totalMs - a.totalMs).slice(0, 6)),
+    }) + "\n");
     const local = createPublicClient({ chain: sepolia, transport: http(rpcUrl, { retryCount: 0, timeout: 1500 }) });
     diagnostic = Promise.all([
       local.getBlockNumber({ cacheTime: 0 }).then(String, () => "unavailable"),
-      ...(["latest", "pending"] as const).map(blockTag => local.getTransactionCount({ address, blockTag }).then(String, () => "unavailable")),
-      hash ? local.getTransaction({ hash }).then(tx => tx.blockNumber === null ? "pending" : "mined@" + tx.blockNumber, () => "unavailable") : "no hash",
-      hash ? local.getTransactionReceipt({ hash }).then(r => r.status + "@" + r.blockNumber, () => "unavailable") : "no hash",
+      ...(["latest", "pending"] as const).map(blockTag => address ? local.getTransactionCount({ address, blockTag }).then(String, () => "unavailable") : "no sender"),
+      hash ? local.getTransaction({ hash }).then(tx => tx.blockNumber === null ? "pending" : "mined@" + tx.blockNumber, e => e instanceof TransactionNotFoundError ? "not found" : "unavailable") : "no hash",
+      hash ? local.getTransactionReceipt({ hash }).then(r => r.status + "@" + r.blockNumber, e => e instanceof TransactionReceiptNotFoundError ? "not found" : "unavailable") : "no hash",
     ]).then(([head, latest, pending, tx, receipt]) => {
-      process.stderr.write(`ENS fork head ${head} | nonces latest ${latest}, pending ${pending} | tx ${tx} | receipt ${receipt} | Anvil stderr signals ${stderr.join(" / ") || "none"}\n`);
+      process.stderr.write(`ENS fork head ${head} | nonces latest ${latest}, pending ${pending} | tx ${tx} | receipt ${receipt} | Anvil stderr signals ${signals}\n`);
     });
     return diagnostic;
   }
-  t.signal.addEventListener("abort", () => { void reportIsolation(); }, { once: true });
+  t.signal.addEventListener("abort", () => { void reportFailure(); }, { once: true });
   let spawnError: Error | undefined;
   anvil.on("error", error => { spawnError = error; });
   t.after(async () => {
-    try { await reportIsolation(); } finally {
+    try { await reportFailure(); } finally {
+      globalThis.fetch = originalFetch;
+      unsubscribe("undici:request:create", httpStart);
+      unsubscribe("undici:request:trailers", httpEnd);
+      unsubscribe("undici:request:error", httpEnd);
+      if (process.platform === "win32") { childProcess.spawnSync = originalSpawn; syncBuiltinESMExports(); }
       if (anvil.exitCode === null && anvil.pid) {
         const exited = once(anvil, "exit");
         anvil.kill();
@@ -76,8 +187,9 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       }
     }
   });
-  const client = reader(rpcUrl);
-  const fork = createTestClient({ chain: sepolia, mode: "anvil", transport: http(rpcUrl) });
+  mark("setup/Anvil readiness");
+  const client = observe(reader(rpcUrl), "client");
+  const fork = observe(createTestClient({ chain: sepolia, mode: "anvil", transport: http(rpcUrl) }), "fork");
   const readyBy = Date.now() + 45000;
   for (;;) {
     if (spawnError) throw spawnError;
@@ -90,13 +202,21 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   assert.equal(await client.getBlockNumber(), forkBlock);
   const ownerKey = generatePrivateKey();
   const accounts = [ownerKey, ...Array.from({ length: 3 }, () => generatePrivateKey())].map(key => privateKeyToAccount(key));
-  const wallets: Writer[] = accounts.map(account => createWalletClient({ chain: sepolia, transport: http(rpcUrl), account }));
+  const wallets: Writer[] = accounts.map(account => observe(createWalletClient({ chain: sepolia, transport: http(rpcUrl), account }), "wallet"));
   const [owner, lenderA, lenderB, lenderC] = wallets;
+  sender = owner.account.address;
   let scenarios = 0;
   let passedScenarios = 0;
   const scenario = (name: string, run: () => Promise<void>) => {
     scenarios++;
-    return t.test(name, async () => { await run(); passedScenarios++; });
+    return t.test(name, async child => {
+      mark(name);
+      const abort = () => { void reportFailure(); };
+      child.signal.addEventListener("abort", abort, { once: true });
+      try { await run(); passedScenarios++; }
+      catch (error) { await reportFailure(); throw error; }
+      finally { child.signal.removeEventListener("abort", abort); }
+    });
   };
   const runCli = (args: string[]) => {
     const result = spawnSync(process.execPath, ["--import", "tsx", "scripts/cli.ts", ...args, "--rpc", rpcUrl], {
@@ -106,26 +226,36 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout) as unknown;
   };
+  mark("setup/fund accounts");
   for (const account of accounts) await fork.setBalance({ address: account.address, value: parseEther("10") });
   const parent = `overnight-fork-${Date.now()}.eth`;
   const checkpoint = `.register-${parent.slice(0, -4)}.json`;
   t.after(() => { if (existsSync(checkpoint)) unlinkSync(checkpoint); });
   const options = { rpcUrl };
   const records: LenderRecords = {
-    rateBps: 450, haircutBps: 2000, liquidationThresholdBps: 9900, maxPrincipalCents: 10000000n, maxTermDays: 30,
+    rateBps: 450, haircutBps: 2000, liquidationThresholdBps: 9900, callFloorBps: 8000, maxPrincipalCents: 10000000n, maxTermDays: 30,
     repaymentPreference: "USDC on Hedera testnet", hederaAccountId: "0.0.123456",
     lendingContract: "0x0000000000000000000000000000000000001234",
     notice: "Fork fixture; Hedera deployment is not asserted", agentContext: "Treasury bill lender fork fixture",
     agentEndpoints: { a2a: "https://example.com/a2a" },
   };
+  mark("setup/verify deployment");
   await verifyDeployment(client);
+  mark("setup/quote");
   const quote = await quoteParent(client, parent);
+  mark("setup/mint");
   await send(client, owner, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "mint", args: [owner.account.address, quote.total] }));
-  const directory = await registerParent(client, owner, parent, async seconds => {
+  async function advanceCommitment(seconds: number) {
+    commitment.advances++;
+    commitment.seconds += seconds;
     await fork.increaseTime({ seconds });
     await fork.mine({ blocks: 1 });
-  });
+  }
+  mark("setup/register");
+  const directory = await registerParent(client, owner, parent, advanceCommitment);
+  mark("setup/create alpha");
   const a = await createLender(client, owner, parent, "alpha", lenderA.account.address, records);
+  mark("setup/create beta");
   const b = await createLender(client, owner, parent, "beta", lenderB.account.address, { ...records, rateBps: 600 });
   const setupHead = await client.getBlockNumber();
 
@@ -138,6 +268,7 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     assert.deepEqual(result.lenders.map(l => l.name), [a.name, b.name]);
     assert.equal(result.lenders[0].maxPrincipalCents, records.maxPrincipalCents);
     assert.equal(result.lenders[0].liquidationThresholdBps, records.liquidationThresholdBps);
+    assert.equal(result.lenders[0].callFloorBps, records.callFloorBps);
     assert.equal(result.lenders[0].hederaAccountId, records.hederaAccountId);
     assert.equal(result.lenders[0].lendingContract.toLowerCase(), records.lendingContract.toLowerCase());
     assert.deepEqual(result.lenders[0].agentEndpoints, records.agentEndpoints);
@@ -229,18 +360,24 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     const name = `overnight-resume-${Date.now()}.eth`;
     const file = `.register-${name.slice(0, -4)}.json`;
     t.after(() => { if (existsSync(file)) unlinkSync(file); });
+    mark("interrupted/quote");
     const price = await quoteParent(client, name);
+    mark("interrupted/mint");
     await send(client, owner, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "mint", args: [owner.account.address, price.total] }));
+    mark("interrupted/initial nonce");
     const nonce = () => client.getTransactionCount({ address: owner.account.address });
     const before = await nonce();
+    nonceBefore = before;
     const broadcast = owner.sendRawTransaction;
     const stoppedBeforeSend = t.mock.method(owner, "sendRawTransaction", async () => {
       assert(existsSync(file), "The checkpoint must precede the first broadcast");
       throw new Error("Local interruption before first submission");
     });
+    mark("interrupted/first submission");
     try {
       await assert.rejects(registerParent(client, owner, name), /Local interruption before first submission/);
     } finally { stoppedBeforeSend.mock.restore(); }
+    mark("interrupted/check unsigned submission");
     assert.equal(await nonce(), before);
     const previousFile = statSync(file, { bigint: true }).ino;
     const lostResponse = t.mock.method(owner, "sendRawTransaction", async (args: Parameters<typeof broadcast>[0]) => {
@@ -249,10 +386,13 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       await broadcast(args);
       throw new Error("Local fork dropped the response");
     });
+    mark("interrupted/lost response");
     try {
       await assert.rejects(registerParent(client, owner, name, async () => assert.fail("Unexpected commitment wait")), /Local fork dropped the response/);
     } finally { lostResponse.mock.restore(); }
+    mark("interrupted/check mined submission");
     assert.equal(await nonce(), before + 1);
+    mark("interrupted/CLI child commitment wait");
     const command = spawn(process.execPath, ["--import", "tsx", "scripts/cli.ts", "register", "--parent", name, "--rpc", rpcUrl, "--broadcast"], {
       env: { ...process.env, SEPOLIA_PRIVATE_KEY: ownerKey }, stdio: "ignore", windowsHide: true,
     });
@@ -269,10 +409,13 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       await stopped;
     }
     assert(existsSync(file), "The checkpoint must survive the registering process");
-    const advance = async (seconds: number) => { await fork.increaseTime({ seconds }); await fork.mine({ blocks: 1 }); };
-    const resumed = await registerParent(client, owner, name, advance);
+    mark("interrupted/resume");
+    const resumed = await registerParent(client, owner, name, advanceCommitment);
+    mark("interrupted/resumed nonce");
     assert.equal(await nonce(), before + 5, "Only approval and reveal were still needed");
-    assert.deepEqual(await registerParent(client, owner, name, advance), resumed);
+    mark("interrupted/replay");
+    assert.deepEqual(await registerParent(client, owner, name, advanceCommitment), resumed);
+    mark("interrupted/final nonce");
     assert.equal(await nonce(), before + 5, "A completed registration sends nothing");
   });
 
@@ -280,26 +423,36 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     const name = `overnight-expired-${Date.now()}.eth`;
     const file = `.register-${name.slice(0, -4)}.json`;
     t.after(() => { if (existsSync(file)) unlinkSync(file); });
+    mark("stale/quote");
     const price = await quoteParent(client, name);
+    mark("stale/mint");
     await send(client, owner, deployment.paymentToken, encodeFunctionData({ abi: tokenAbi, functionName: "mint", args: [owner.account.address, price.total] }));
+    mark("stale/initial nonce");
     const before = await client.getTransactionCount({ address: owner.account.address });
-    const advance = async (seconds: number) => { await fork.increaseTime({ seconds }); await fork.mine({ blocks: 1 }); };
+    nonceBefore = before;
     const broadcast = owner.sendRawTransaction;
     let stale: Hex | undefined;
     const stopAtReveal = t.mock.method(owner, "sendRawTransaction", async (args: Parameters<typeof broadcast>[0]) => {
       const tx = parseTransaction(args.serializedTransaction);
       if (tx.to && isAddressEqual(tx.to, deployment.registrar) && tx.data && decodeFunctionData({ abi: registrarAbi, data: tx.data }).functionName === "register") {
         stale = keccak256(args.serializedTransaction);
+        probeHash = stale;
         throw new Error("Local interruption before reveal");
       }
       return broadcast(args);
     });
-    try { await assert.rejects(registerParent(client, owner, name, advance), /Local interruption before reveal/); }
+    mark("stale/first registration");
+    try { await assert.rejects(registerParent(client, owner, name, advanceCommitment), /Local interruption before reveal/); }
     finally { stopAtReveal.mock.restore(); }
     assert(stale);
-    await advance(Number(price.maxAge + 1n));
-    await registerParent(client, owner, name, advance);
+    mark("stale/expire and mine");
+    await fork.increaseTime({ seconds: Number(price.maxAge + 1n) });
+    await fork.mine({ blocks: 1 });
+    mark("stale/resume");
+    await registerParent(client, owner, name, advanceCommitment);
+    mark("stale/confirm stale transaction absent");
     await assert.rejects(client.getTransaction({ hash: stale }), TransactionNotFoundError);
+    mark("stale/final nonce");
     assert.equal(await client.getTransactionCount({ address: owner.account.address }), before + 6);
   });
 
@@ -345,7 +498,10 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     }
   });
   await scenario("A-to-B write is mined as a revert; B stays unchanged", async () => {
-    const stage = (name: string) => { isolation = { stage: name, since: Date.now(), address: lenderA.account.address }; };
+    sender = lenderA.account.address;
+    probeHash = undefined;
+    nonceBefore = undefined;
+    const stage = (name: string) => mark("isolation/" + name);
     stage("proveIsolation");
     assert.deepEqual(await proveIsolation(client, lenderA.account.address, a.name, b.name), { attacker: a.name, victim: b.name, blocked: true, error: "EACUnauthorizedAccountRoles", mode: "eth_call simulation" });
     stage("discovery before");
@@ -353,10 +509,35 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     stage("send");
     attackHash = await lenderA.sendTransaction({ to: b.resolver, data: encodeFunctionData({ abi: resolverAbi, functionName: "setText", args: [dnsName(b.name), "notice", "Alpha tried to overwrite Beta"] }), gas: 200000n });
     stage("receipt");
-    assert.equal((await client.waitForTransactionReceipt({ hash: attackHash })).status, "reverted");
+    const scoped = observe(client.scope({ signal: t.signal }), "client");
+    let hidden = false;
+    await withRpcFixture((request, reply) => {
+      if (!hidden && request.method === "eth_getTransactionReceipt" && request.params[0] === attackHash &&
+          reply.result && typeof reply.result === "object" && "transactionHash" in reply.result && reply.result.transactionHash === attackHash) {
+        hidden = true;
+        reply.result = null;
+      }
+    }, async () => {
+      for (;;) {
+        const receipt = await scoped.getTransactionReceipt({ hash: attackHash }).catch(error => {
+          if (error instanceof TransactionReceiptNotFoundError) return null;
+          throw error;
+        });
+        if (receipt) {
+          assert(receipt.transactionHash === attackHash, "Receipt must identify the submitted transaction");
+          assert.equal(receipt.status, "reverted");
+          const block = await scoped.getBlock({ blockNumber: receipt.blockNumber });
+          assert(block.hash === receipt.blockHash, "Receipt must be in the canonical block");
+          break;
+        }
+        await setTimeout(scoped.pollingInterval, undefined, { signal: t.signal });
+      }
+    });
+    assert(hidden, "The fixture must withhold one genuine receipt before recovery");
     stage("discovery after");
     assert.deepEqual((await discoverLenders(parent, options)).lenders.find(l => l.name === b.name), before);
-    isolation = undefined;
+    sender = owner.account.address;
+    probeHash = undefined;
   });
 
   await scenario("lenders have edit roles only and cannot grant roles, change registry pointers, register siblings or change the parent", async () => {
@@ -448,6 +629,7 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     assert.deepEqual(result.rejected, []);
   });
 
+  mark("evidence/blocks and receipts");
   const head = await client.getBlockNumber();
   assert.equal(passedScenarios, scenarios, "Fork scenarios failed; refusing to write success evidence");
   assert(attackHash!, "Unauthorized transaction proof did not finish");
@@ -477,4 +659,5 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   const minimum = await client.readContract({ address: deployment.registrar, abi: registrarAbi, functionName: "MIN_REGISTER_DURATION" });
   writeFileSync(".fork-evidence.json", JSON.stringify({ forkBlock: String(forkBlock), chainId: sepolia.id, parent, registration: directory, unauthorizedTransaction: attackHash!, codeHashes, scenariosPassed: passedScenarios, minRegisterDuration: String(minimum), quote: { rawUnits: String(quote.total), decimals: quote.decimals, minCommitmentAge: String(quote.minAge), maxCommitmentAge: String(quote.maxAge) }, setupGasUsed: String(setupGasUsed), setupGasCostWei: String(setupGasCostWei), transactions, gasUsed: String(gasUsed), gasCostWei: String(gasCostWei), anvilPid: anvil.pid }, null, 2));
   t.diagnostic(`Fork ${forkBlock}: ${transactions} local transactions, ${gasUsed} gas; unauthorized write reverted. Anvil PID ${anvil.pid} will be stopped.`);
+  complete = true;
 });

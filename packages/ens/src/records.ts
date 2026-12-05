@@ -6,6 +6,7 @@ export const keys = {
   rateBps: `${recordPrefix}.rate-bps`,
   haircutBps: `${recordPrefix}.haircut-bps`,
   liquidationThresholdBps: `${recordPrefix}.threshold-bps`,
+  callFloorBps: `${recordPrefix}.call-floor-bps`,
   maxPrincipalCents: `${recordPrefix}.max-principal-cents`,
   maxTermDays: `${recordPrefix}.max-term-days`,
   repaymentPreference: `${recordPrefix}.repayment-preference`,
@@ -21,6 +22,7 @@ export interface LenderRecords {
   rateBps: number;
   haircutBps: number;
   liquidationThresholdBps: number;
+  callFloorBps: number;
   maxPrincipalCents: bigint;
   maxTermDays: number;
   repaymentPreference: string;
@@ -100,10 +102,15 @@ export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, 
     }
     agentEndpoints[protocol] = value;
   }
+  const liquidationThresholdBps = safeInteger(keys.liquidationThresholdBps, 1n, 10000n);
+  const callFloorBps = texts[keys.callFloorBps] === undefined || texts[keys.callFloorBps] === ""
+    ? liquidationThresholdBps
+    : safeInteger(keys.callFloorBps, 1n, BigInt(liquidationThresholdBps));
   return {
     rateBps: safeInteger(keys.rateBps, 0n),
     haircutBps: safeInteger(keys.haircutBps, 0n, 10000n),
-    liquidationThresholdBps: safeInteger(keys.liquidationThresholdBps, 1n, 10000n),
+    liquidationThresholdBps,
+    callFloorBps,
     maxPrincipalCents,
     maxTermDays: safeInteger(keys.maxTermDays, 1n),
     repaymentPreference: required(keys.repaymentPreference, 200),

@@ -16,6 +16,7 @@ import {
   transact,
   view,
 } from "./ledger";
+import { type LenderDecision, LenderRefusal, signingTerms } from "./lender";
 import { observeMarket } from "./observation";
 import { type Actor, type CashPlan, DEMO, type Lender, type Role, lenders } from "./params";
 import { interest } from "./policy";
@@ -34,9 +35,14 @@ import {
 
 export type { Context } from "./ledger";
 export type { Actor, Role, CashPlan } from "./params";
-export type RecoveryCheckpoint = { source?: string; beforeRecovery: (source: string) => void };
+export type RecoveryCheckpoint = {
+  source?: string;
+  beforeRecovery?: (source: string) => void;
+  offers?: readonly LenderOffer[];
+};
 export type Execution = {
   transactionIds: string[];
+  lenderDecision?: LenderDecision;
   recoveryOf?: string;
   failedTransactionIds?: string[];
   pendingRequestId?: bigint;
@@ -62,6 +68,7 @@ export type PendingRequest = {
   liquidationThresholdBps: bigint;
 };
 export type CheckPendingRequest = (request: PendingRequest) => Promise<void>;
+export type CheckFill = (request: PendingRequest, accept: (offers: readonly LenderOffer[]) => void) => Promise<void>;
 export interface MarketPort {
   chainNow(): Promise<bigint>;
   observe(actor: Actor, offers: readonly LenderOffer[], plan: CashPlan): Promise<PolicyInput>;
@@ -69,7 +76,7 @@ export interface MarketPort {
   execute(actor: Actor, action: Extract<Action, { type: "wait" | "refuse" }>): Promise<Execution>;
   operationStatus(actor: Actor, operationId: string): OperationStatus;
   approveRequest(requestId: bigint, beforeApproval?: CheckPendingRequest): Promise<string>;
-  resumeRequest(requestId: bigint, beforeFill?: CheckPendingRequest): Promise<Execution>;
+  resumeRequest(requestId: bigint, beforeFill?: CheckFill): Promise<Execution>;
   payBill(actor: Actor, amount: bigint, payableId: string): Promise<string>;
   scheduleMarginCall(lender: Role, loanId: bigint, thresholdBps: bigint, effectiveAt: bigint): Promise<string>;
   liquidate(lender: Role, loanId: bigint): Promise<string>;
@@ -159,6 +166,7 @@ function partial(error: unknown, evidence: Execution): MarketExecutionError {
       ? error
       : new MarketExecutionError(error instanceof Error ? error.message : "Market operation failed.");
   result.transactionIds = [...new Set([...result.transactionIds, ...evidence.transactionIds])];
+  if (evidence.lenderDecision) result.lenderDecision = evidence.lenderDecision;
   result.failedTransactionIds = [
     ...new Set([
       ...result.failedTransactionIds,
@@ -218,9 +226,14 @@ export function createMarket(ctx: Context): MarketPort {
       throw new Error("The confirmed cash allowance does not match the bounded amount.");
   }
   const prefix = (id: string) => "market/" + id;
-  function evidence(root: string): Execution {
+  function evidence(root: string, owner = root.slice("market/".length)): Execution {
     const failedTransactionIds = hashes(ctx, root, "reverted");
-    return { transactionIds: hashes(ctx, root), ...(failedTransactionIds.length ? { failedTransactionIds } : {}) };
+    const lenderDecision = ctx.store.operations[owner]?.lenderDecision;
+    return {
+      transactionIds: hashes(ctx, root),
+      ...(failedTransactionIds.length ? { failedTransactionIds } : {}),
+      ...(lenderDecision ? { lenderDecision } : {}),
+    };
   }
   const recoveryEvidence = (owner: string) => evidence(owner.startsWith("orphan/") ? owner : prefix(owner));
   function closeOperation(id: string, status: "complete" | "cancelled") {
@@ -259,7 +272,7 @@ export function createMarket(ctx: Context): MarketPort {
       r.principal !== BigInt(flow.principal) ||
       r.maxRateBps !== BigInt(flow.rate) ||
       r.termDays !== BigInt(flow.term) ||
-      r.thresholdFloorBps !== DEMO.thresholdFloorBps
+      r.thresholdFloorBps !== BigInt(flow.floorBps)
     )
       throw new Error("The recorded request does not match the approved borrowing terms.");
   }
@@ -397,17 +410,53 @@ export function createMarket(ctx: Context): MarketPort {
       liquidationThresholdBps: r.liquidationThresholdBps,
     };
   }
-  async function fill(actor: Actor, flow: Opening, rid: bigint, beforeFill?: CheckPendingRequest): Promise<void> {
+  async function fill(
+    actor: Actor,
+    flow: Opening,
+    rid: bigint,
+    offers?: readonly LenderOffer[],
+    beforeFill?: CheckFill,
+  ): Promise<void> {
     const r = await projection(actor, rid, flow, flow.approval);
     const signer = lenderFor(ctx, r.lender),
       root = prefix(flow.id);
-    await boundedAllowance(root + "/settle/lender-approve", signer, r.principal);
-    const pending = await projection(actor, rid, flow, flow.approval);
-    if (beforeFill) await beforeFill(pending);
+    let admission: LenderDecision | undefined;
+    const accept = (snapshot: readonly LenderOffer[]) => {
+      admission = signingTerms(snapshot, signer, r.lender, requiredMarket(ctx), {
+        thresholdFloorBps: r.thresholdFloorBps,
+        maxRateBps: r.rateBps,
+      });
+      if (admission.reason !== "accepted") {
+        const refusal = admission;
+        put(ctx, () => {
+          ctx.store.operations[flow.id].lenderDecision = refusal;
+        });
+        throw new LenderRefusal(refusal.reason);
+      }
+    };
+    try {
+      if (!beforeFill) {
+        accept(offers ?? []);
+        const accepted = admission!;
+        put(ctx, () => {
+          ctx.store.operations[flow.id].lenderDecision = accepted;
+        });
+      }
+      await boundedAllowance(root + "/settle/lender-approve", signer, r.principal);
+      const pending = await projection(actor, rid, flow, flow.approval);
+      if (beforeFill) await beforeFill(pending, accept);
+      if (!admission) accept([]);
+    } catch (error) {
+      if (!(error instanceof LenderRefusal)) throw error;
+      await recoverOpening(actor);
+      return;
+    }
+    const accepted = admission!;
     put(ctx, () => {
+      ctx.store.operations[flow.id].lenderDecision = accepted;
       flow.phase = "filling";
     });
-    const receipt = await send(root + "/settle/fill", signer, "fillRequest", [rid, r.rateBps]);
+    const receipt = await send(root + "/settle/fill", signer, "fillRequest", [rid, BigInt(accepted.rateBps!)]);
     const newId =
       receiptId(receipt, requiredMarket(ctx), roleAccount(ctx, actor).address, r.lender, rid) ??
       (await findLoan(actor, BigInt(ctx.store.loans[actor].holdId!), r.lender));
@@ -419,10 +468,12 @@ export function createMarket(ctx: Context): MarketPort {
     oldId: bigint | null,
     needsApproval: boolean,
     op: Operation,
+    offers?: readonly LenderOffer[],
   ): Promise<Execution> {
     toInt64(q.principal);
     if (q.principal <= 0n || q.collateral <= 0n || q.termDays <= 0n)
       throw new Error("A loan requires positive principal, collateral and term.");
+    if (q.floorBps <= 0n || q.floorBps > q.liquidationThresholdBps) throw new Error("BadParameters");
     lenderFor(ctx, q.lender);
     const state = ctx.store.loans[actor],
       borrower = roleAccount(ctx, actor).address;
@@ -463,6 +514,7 @@ export function createMarket(ctx: Context): MarketPort {
       rate: String(q.rateBps),
       haircutBps: String(q.haircutBps),
       liquidationThresholdBps: String(q.liquidationThresholdBps),
+      floorBps: String(q.floorBps),
       term: String(q.termDays),
       expiry: String(expiry),
       approval,
@@ -499,7 +551,7 @@ export function createMarket(ctx: Context): MarketPort {
         q.principal,
         q.rateBps,
         q.termDays,
-        DEMO.thresholdFloorBps,
+        q.floorBps,
       ]);
       const rid =
         receiptId(receipt, h.escrow, borrower, q.lender) ??
@@ -513,7 +565,7 @@ export function createMarket(ctx: Context): MarketPort {
         }
       });
       if (approval) return { ...evidence(root), pendingRequestId: rid };
-      await fill(actor, flow, rid);
+      await fill(actor, flow, rid, offers);
       return evidence(root);
     } catch (error) {
       throw partial(error, evidence(root));
@@ -571,7 +623,8 @@ export function createMarket(ctx: Context): MarketPort {
             });
           return recovery();
         }
-        if (flow?.approval && r.state === 1 && (flow.phase === "opening" || flow.phase === "approval")) {
+        const admission = flow && ctx.store.operations[flow.id]?.lenderDecision;
+        if (flow?.approval && !admission && r.state === 1 && (flow.phase === "opening" || flow.phase === "approval")) {
           try {
             await projection(actor, rid, flow, false);
             if (flow.phase === "approval") return { ...settled, pendingRequestId: rid };
@@ -624,6 +677,8 @@ export function createMarket(ctx: Context): MarketPort {
       }
       put(ctx, () => {
         if (flow) closeOperation(flow.id, "cancelled");
+        const approved = ctx.store.approved[String(rid)];
+        if (approved && approved.flow === flow?.id) approved.complete = true;
         clearOpening(actor);
       });
       return recovery();
@@ -727,7 +782,8 @@ export function createMarket(ctx: Context): MarketPort {
     const passive = action.type === "wait" || action.type === "refuse";
     const op = passive ? null : { id: operationKey(actor, operationId), binding: actionBinding(action) };
     // An unlabelled wait is the owner operation's existing recovery entry point.
-    const requested = op?.id ?? (recovery ? operationKey(actor, operationId) : undefined);
+    const requested =
+      op?.id ?? (recovery?.source || recovery?.beforeRecovery ? operationKey(actor, operationId) : undefined);
     const prior = inFlight(actor)
       ? (s.opening?.id ?? "orphan/" + actor + "/" + (s.holdId ?? s.requestId))
       : s.adjustment?.id;
@@ -750,7 +806,7 @@ export function createMarket(ctx: Context): MarketPort {
     await ledger.guard();
     const foreign = prior !== undefined && requested !== undefined && requested !== prior;
     if (prior && (passive || foreign)) {
-      if (foreign && !source) recovery?.beforeRecovery(prior);
+      if (foreign && !source) recovery?.beforeRecovery?.(prior);
       try {
         const result = inFlight(actor) ? await recoverOpening(actor) : await recoverAdjustment(actor, s.adjustment!);
         return foreign ? { ...result, ...recoveryEvidence(prior), recovered: true, recoveryOf: prior } : result;
@@ -767,9 +823,9 @@ export function createMarket(ctx: Context): MarketPort {
     if (saved) throw new Error("The active operation has no recoverable journal entry.");
     switch (action.type) {
       case "borrow":
-        return start(actor, action.quote, null, false, op);
+        return start(actor, action.quote, null, false, op, recovery?.offers);
       case "refinance":
-        return start(actor, action.quote, action.loanId, false, op);
+        return start(actor, action.quote, action.loanId, false, op, recovery?.offers);
       case "request-approval":
         if ((action.proposed === "refinance") !== (action.loanId !== null))
           throw new Error("Invalid approval request for refinance.");
@@ -828,8 +884,9 @@ export function createMarket(ctx: Context): MarketPort {
         if (memo.liquidatedOriginal)
           throw partial(
             new Error("Original loan liquidated before refinancing could settle it."),
-            evidence(root + "/settle"),
+            evidence(root + "/settle", memo.flow),
           );
+        if (ctx.store.operations[memo.flow]?.status === "cancelled") return evidence(root, memo.flow);
         if (!memo.complete) {
           await ledger.guard();
           const s = ctx.store.loans[memo.actor],
@@ -837,18 +894,26 @@ export function createMarket(ctx: Context): MarketPort {
           if (!flow || flow.id !== memo.flow || s.requestId !== String(rid))
             throw new Error("The stored guardian request is no longer pending.");
           try {
-            if (flow.phase === "approval" && (await request(rid)).state === 1)
-              await fill(memo.actor, flow, rid, beforeFill);
+            if (
+              flow.phase === "approval" &&
+              !ctx.store.operations[flow.id]?.lenderDecision &&
+              (await request(rid)).state === 1
+            )
+              await fill(memo.actor, flow, rid, undefined, beforeFill);
             else {
               const recovered = await recoverOpening(memo.actor);
               if (!memo.complete)
                 throw partial(new Error("The interrupted request could not be filled and was cancelled."), recovered);
             }
           } catch (error) {
-            throw partial(error, evidence(root + "/settle"));
+            const decision = ctx.store.operations[memo.flow]?.lenderDecision;
+            throw partial(
+              error,
+              evidence(decision && decision.reason !== "accepted" ? root : root + "/settle", memo.flow),
+            );
           }
         }
-        return evidence(root + "/settle");
+        return evidence(ctx.store.operations[memo.flow]?.status === "cancelled" ? root : root + "/settle", memo.flow);
       }),
     payBill: (actor, amount, payableId) =>
       sequence(ctx.store, async () => {

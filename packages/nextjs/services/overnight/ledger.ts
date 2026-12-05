@@ -6,6 +6,7 @@ import { entityId } from "../repo/mirror";
 import { type SendOutcome, sendTransaction, withReadRetry, withTxLock } from "../repo/rpc";
 import { deployContract, execute } from "../repo/tx";
 import { overnightRepoAbi } from "./abi";
+import type { LenderDecision } from "./lender";
 import { readLedger } from "./observation";
 import { DEMO, type Role } from "./params";
 import { type Account, type MarketDesk, type Store, loadMarketDesk, loadStore, saveStore, updateStore } from "./store";
@@ -93,6 +94,7 @@ function failureName(name: string): string {
   return (match && marketErrors.get(match[1] as Hex)) || name;
 }
 export class MarketExecutionError extends Error {
+  lenderDecision?: LenderDecision;
   recoveryOf?: string;
   transactionIds: string[] = [];
   failedTransactionIds: string[] = [];

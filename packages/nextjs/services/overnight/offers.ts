@@ -81,6 +81,7 @@ export async function loadOffers(
         rateBps: BigInt(lender.rateBps),
         haircutBps: BigInt(lender.haircutBps),
         liquidationThresholdBps: BigInt(lender.liquidationThresholdBps),
+        callFloorBps: BigInt(lender.callFloorBps),
         maxPrincipal: lender.maxPrincipalCents * 10n ** BigInt(cashDecimals - 2),
         maxTermDays: BigInt(lender.maxTermDays),
       },

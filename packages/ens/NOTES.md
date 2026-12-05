@@ -34,6 +34,7 @@ Registration uses the official [ETHRegistrar](https://github.com/ensdomains/cont
 | `rateBps` | Text `xyz.gudman.overnight.rate-bps` | Application convention over ENSIP-5 |
 | `haircutBps` | Text `xyz.gudman.overnight.haircut-bps` | Application convention over ENSIP-5 |
 | `liquidationThresholdBps` | Text `xyz.gudman.overnight.threshold-bps` | Application convention over ENSIP-5 |
+| `callFloorBps` | Text `xyz.gudman.overnight.call-floor-bps` | Lowest permitted threshold. An absent record defaults to the liquidation threshold. |
 | `maxPrincipalCents` | Text `xyz.gudman.overnight.max-principal-cents` | Application convention over ENSIP-5 |
 | `maxTermDays` | Text `xyz.gudman.overnight.max-term-days` | Application convention over ENSIP-5 |
 | `repaymentPreference` | Text `xyz.gudman.overnight.repayment-preference` | Application convention over ENSIP-5 |

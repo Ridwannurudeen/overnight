@@ -330,6 +330,8 @@ Alpha may call down to a published floor; beta may not call at all. No contract 
 
 Tests: T3 trap scenario (bot alpha 10, agent beta 10 at 3,839, bot liquidated, agent `loan-safe`). T4 calm twin, same size and holdings, only alpha's notice differs: agent and bot take alpha at 3,483, `decideFloorRule` takes beta at 3,839. T5 `lender.test.ts` and fakeMarket: floor 9,900 to alpha is refused and `cancelRequest` returns the bills; a request below the advertised rate is refused; a request built from an offer that copies beta's address at 400 is refused `rate-too-low`; beta's own name absent from the snapshot is refused `terms-unavailable`; floor 8,000 at 440 fills.
 
+**Decision journal upgrade.** Format 2 records the requested floor and the signing lender’s decision. If a format 1 decision journal or an opening without a recorded floor exists, preserve the original files and reconcile outstanding operations with revision `9be25a1` before upgrading. The new runner checks the journal version before it submits any audit or financial transaction.
+
 Wording for film and README: the bot reads every structured record (rate, haircut, threshold, call floor) and the chain. It skips only the prose bulletin. Same code path as the agent with one input missing. Three strategies: cheapest-now (liquidated in the trap), never-callable (always safe, always 45 bps dearer), the agent. Stated limit: a desk that calls without publishing anything hits the agent too; that is the priced risk of callable money.
 
 ## Task 6d: Notices (schema 1 h, before Task 8 starts or dropped whole)

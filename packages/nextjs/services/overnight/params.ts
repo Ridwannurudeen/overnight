@@ -32,7 +32,6 @@ export const DEMO = {
   principalCap: 2_000_000n,
   maxRateBps: 1_000n,
   approvalAbove: 1_000_000n,
-  thresholdFloorBps: 7_500n,
   holdMarginSeconds: 300n,
   approvalHoldMarginSeconds: 3_600n,
   marginCallLeadSeconds: 600n,
@@ -51,9 +50,9 @@ const standardTerms = {
   chainThresholdBps: 9_900n,
 };
 export const lenderParams = {
-  alpha: { ...standardTerms, rateBps: 440n },
-  beta: { ...standardTerms, rateBps: 485n },
-  gamma: { ...standardTerms, rateBps: 250n, chainHaircutBps: 600n, chainThresholdBps: 9_500n },
+  alpha: { ...standardTerms, rateBps: 440n, callFloorBps: 8_000n },
+  beta: { ...standardTerms, rateBps: 485n, callFloorBps: 9_900n },
+  gamma: { ...standardTerms, rateBps: 250n, callFloorBps: 9_900n, chainHaircutBps: 600n, chainThresholdBps: 9_500n },
 } as const;
 
 export function cashPlan(start: bigint): CashPlan {

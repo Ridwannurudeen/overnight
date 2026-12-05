@@ -1,5 +1,6 @@
 import { readPrivateFile, writePrivateFile } from "../../../ens/src/private-file";
 import type { Entity } from "../repo/desk";
+import { lenderDecisionSchema } from "./lender";
 import { actors, roles } from "./params";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
@@ -31,6 +32,7 @@ const opening = z.object({
   rate: digits,
   haircutBps: digits,
   liquidationThresholdBps: digits,
+  floorBps: digits,
   term: digits,
   expiry: digits,
   oldLoanId: digits.nullable(),
@@ -60,7 +62,14 @@ const storeSchema = z.object({
   done: z.array(z.string()),
   payables: z.record(z.string(), digits).default({}),
   operations: z
-    .record(z.string(), z.object({ binding: z.string(), status: z.enum(["active", "complete", "cancelled"]) }))
+    .record(
+      z.string(),
+      z.object({
+        binding: z.string(),
+        status: z.enum(["active", "complete", "cancelled"]),
+        lenderDecision: lenderDecisionSchema.optional(),
+      }),
+    )
     .default({}),
   loans: z.object({ agent: loan, bot: loan }),
   transactions: z

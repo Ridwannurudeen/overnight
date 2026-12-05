@@ -1,4 +1,5 @@
 import { journal } from "./journal";
+import { lenderDecisionSchema } from "./lender";
 import { type Actor, type CashPlan, DEMO, cashPlan } from "./params";
 import type { PolicyInput } from "./types";
 import { randomUUID } from "node:crypto";
@@ -28,6 +29,7 @@ const terms = z.strictObject({
   rateBps: integer,
   haircutBps: integer,
   liquidationThresholdBps: integer,
+  callFloorBps: integer,
   maxPrincipal: integer,
   maxTermDays: integer,
 });
@@ -58,6 +60,7 @@ const loan = z.strictObject({
   accrued: integer,
   accruedDay: integer,
   liquidationThresholdBps: integer,
+  floorBps: integer,
   pendingThreshold: threshold.nullable(),
   assessment,
 });
@@ -91,6 +94,7 @@ export function savedInput(raw: unknown): PolicyInput {
 }
 export const resultSchema = z.strictObject({
   reason: z.string(),
+  lenderDecision: lenderDecisionSchema.optional(),
   failureReason: z.string().optional(),
   notStarted: z.boolean().optional(),
   recoveryOf: z.string().optional(),
@@ -161,7 +165,10 @@ const step = z.strictObject({
   done: z.boolean(),
 });
 const schema = z.strictObject({
-  v: z.literal(1),
+  v: z.literal(2, {
+    error:
+      "Unsupported decision journal version. Reconcile pre-floor operations with revision 9be25a1 before upgrading.",
+  }),
   active: z.string().nullable(),
   guardianActive: z.string().nullable(),
   activeStep: z.string().nullable(),
@@ -173,7 +180,7 @@ const schema = z.strictObject({
 export const RUN_FILE = ".overnight-run.json";
 export function createScenarioState(file?: string) {
   const db = journal(file, schema, () => ({
-    v: 1 as const,
+    v: 2 as const,
     active: null,
     guardianActive: null,
     activeStep: null,

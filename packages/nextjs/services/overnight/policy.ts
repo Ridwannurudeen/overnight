@@ -127,11 +127,8 @@ function lowestThreshold(current: bigint, changes: readonly ThresholdChange[], e
     .reduce((value, change) => min(value, change.thresholdBps), current);
 }
 
-export function verificationProblem(
-  input: Pick<PolicyInput, "market" | "borrower" | "mandate">,
-  offer: LenderOffer,
-): RejectionReason | null {
-  const { records, chain, resolvedLender } = offer;
+export function recordProblem(offer: LenderOffer): RejectionReason | null {
+  const { records, resolvedLender } = offer;
   try {
     const name = normalize(offer.name);
     if (!name.endsWith(".eth") || name.split(".").length < 2) return "name-unresolved";
@@ -148,11 +145,26 @@ export function verificationProblem(
     !validBps(records.haircutBps) ||
     records.haircutBps === BPS ||
     !validBps(records.liquidationThresholdBps) ||
+    !validBps(records.callFloorBps) ||
+    records.callFloorBps === 0n ||
+    records.callFloorBps > records.liquidationThresholdBps ||
     records.liquidationThresholdBps <= BPS - records.haircutBps ||
     records.maxPrincipal <= 0n ||
     records.maxTermDays <= 0n
   )
     return "records-malformed";
+  return null;
+}
+
+export function verificationProblem(
+  input: Pick<PolicyInput, "market" | "borrower" | "mandate">,
+  offer: LenderOffer,
+): RejectionReason | null {
+  const problem = recordProblem(offer);
+  if (problem) return problem;
+  const records = offer.records!,
+    resolvedLender = offer.resolvedLender!,
+    chain = offer.chain;
   if (!chain) return "chain-unavailable";
   if (!chain.published) return "terms-unpublished";
   if (!sameAddress(records.market, input.market) || !sameAddress(chain.market, input.market)) return "market-mismatch";
@@ -231,6 +243,7 @@ function quoteOffers(
         rateBps: records.rateBps,
         haircutBps: chain.haircutBps,
         liquidationThresholdBps: chain.liquidationThresholdBps,
+        floorBps: min(chain.liquidationThresholdBps, records.callFloorBps),
         interest: cost,
         lowestThresholdBps: threshold,
         requiresApproval: principal > input.mandate.approvalAbove,

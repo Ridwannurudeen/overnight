@@ -220,6 +220,7 @@ export async function observeMarket(
         accrued: l.accrued,
         accruedDay: l.accruedDay,
         liquidationThresholdBps: p.liquidationThresholdBps,
+        floorBps: l.thresholdFloorBps,
         pendingThreshold:
           p.thresholdEffectiveAt > head.timestamp
             ? { thresholdBps: p.pendingThresholdBps, effectiveAt: p.thresholdEffectiveAt }

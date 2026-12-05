@@ -66,6 +66,7 @@ function treasury(assessment: Assessment): PolicyInput {
           rateBps: 360n,
           haircutBps: 500n,
           liquidationThresholdBps: 9_900n,
+          callFloorBps: 9_900n,
           maxPrincipal: 1_000_000n,
           maxTermDays: 30n,
         },

@@ -160,6 +160,9 @@ test("state renders each actor's verified lender verdict and exact collateral ca
   const state = await app.state();
   assert.equal(state.actors.agent.decision?.verdicts.find(v => v.selected)?.name, "beta.fixture.eth");
   assert.equal(state.actors.bot.decision?.verdicts.find(v => v.selected)?.name, "alpha.fixture.eth");
+  assert.equal(state.floorRule?.verdicts.find(v => v.selected)?.name, "beta.fixture.eth");
+  assert.equal(state.lenders.find(o => o.name === "alpha.fixture.eth")?.floor, "8000");
+  assert.deepEqual(Object.keys(state.actors).sort(), ["agent", "bot"]);
   assert.deepEqual(state.actors.agent.decision?.verdicts.find(v => v.name === "alpha.fixture.eth")?.collateral, {
     threshold: "8000",
     bills: "13",

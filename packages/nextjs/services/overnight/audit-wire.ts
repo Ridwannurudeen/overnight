@@ -1,3 +1,4 @@
+import { lenderDecisionSchema } from "./lender";
 import { createHash } from "node:crypto";
 import { z } from "zod/v4";
 
@@ -16,6 +17,8 @@ export const recordSchema = z.strictObject({
   event: z.enum(["decision", "execution", "margin-call", "liquidation", "approval"]),
   action: z.string(),
   reason: z.string(),
+  requestedFloorBps: z.string().regex(/^\d+$/).optional(),
+  lenderDecision: lenderDecisionSchema.optional(),
   verdicts: z.array(z.tuple([z.string(), z.string()])),
   inputs: z.strictObject({
     cash: z.string(),

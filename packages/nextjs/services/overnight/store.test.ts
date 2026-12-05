@@ -46,7 +46,7 @@ test("the market ABI matches every compiled constructor, function, event and err
   assert.deepEqual(formatAbi(overnightRepoAbi), formatAbi(overnightRepoArtifact().abi));
 });
 
-test("a persisted opening must contain both verified immutable quote terms", async t => {
+test("a persisted opening must contain its verified immutable quote terms and requested floor", async t => {
   const { loadStore } = await import("./store");
   const dir = mkdtempSync(join(tmpdir(), "overnight-quote-schema-"));
   t.after(() => {
@@ -62,6 +62,7 @@ test("a persisted opening must contain both verified immutable quote terms", asy
     rate: "300",
     haircutBps: "200",
     liquidationThresholdBps: "9900",
+    floorBps: "8000",
     term: "30",
     expiry: "5000",
     oldLoanId: null,
@@ -69,7 +70,7 @@ test("a persisted opening must contain both verified immutable quote terms", asy
     approval: true,
     phase: "approval",
   };
-  for (const omitted of ["haircutBps", "liquidationThresholdBps"]) {
+  for (const omitted of ["haircutBps", "liquidationThresholdBps", "floorBps"]) {
     const file = join(dir, omitted + ".json");
     const opening = Object.fromEntries(Object.entries(complete).filter(([key]) => key !== omitted));
     writePrivateFile(
@@ -80,6 +81,7 @@ test("a persisted opening must contain both verified immutable quote terms", asy
       }),
     );
     assert.throws(() => loadStore(file), /valid owner-only Overnight store/);
+    assert.deepEqual(JSON.parse(readPrivateFile(file)).loans.agent.opening, opening);
   }
 });
 
