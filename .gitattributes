@@ -1,0 +1,3 @@
+*.sh text eol=lf
+.husky/pre-commit text eol=lf
+tools/bin/yarn text eol=lf
