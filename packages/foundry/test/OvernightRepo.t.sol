@@ -12,7 +12,16 @@ import { MockBill } from "../contracts/mocks/MockBill.sol";
 import { MockCash } from "../contracts/mocks/MockCash.sol";
 import { MockAggregator } from "../contracts/mocks/MockAggregator.sol";
 
-contract CallbackCash is MockCash {
+contract Int64ApprovalCash is MockCash {
+    error ApprovalTooLarge(uint256 amount);
+
+    function approve(address spender, uint256 amount) public override returns (bool) {
+        if (amount > uint256(uint64(type(int64).max))) revert ApprovalTooLarge(amount);
+        return super.approve(spender, amount);
+    }
+}
+
+contract CallbackCash is Int64ApprovalCash {
     address public target;
     bytes public callback;
     bytes public result;
@@ -54,7 +63,7 @@ contract OvernightRepoTest is Test {
     function setUp() public {
         vm.warp(1_700_000_000);
         bill = new MockBill(0);
-        cash = new MockCash();
+        cash = new Int64ApprovalCash();
         feed = new MockAggregator(8, int256(PAR));
         repo = new OvernightRepo(address(bill), address(0xA), address(cash), address(feed), MAX_AGE, GRACE, 1, NOTICE);
         bill.issue(borrower, 100);
@@ -69,7 +78,7 @@ contract OvernightRepoTest is Test {
     function _fundLender(address who) internal {
         cash.mint(who, 100_000_00);
         vm.startPrank(who);
-        cash.approve(address(repo), type(uint256).max);
+        cash.approve(address(repo), 100_000_00);
         repo.publishTerms(HAIRCUT, THRESHOLD);
         vm.stopPrank();
     }
@@ -109,8 +118,9 @@ contract OvernightRepoTest is Test {
     }
 
     function _repay(uint256 id) internal {
+        (,, uint256 debt) = repo.debtOf(id);
         vm.startPrank(borrower);
-        cash.approve(address(repo), type(uint256).max);
+        cash.approve(address(repo), debt);
         repo.repay(id);
         vm.stopPrank();
     }
@@ -226,6 +236,127 @@ contract OvernightRepoTest is Test {
         repo.cancelRequest(id);
         vm.prank(borrower);
         bill.reclaimHoldByPartition(IAtsHold.HoldIdentifier(bytes32(uint256(1)), borrower, 1));
+        assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_releaseUnusedHoldAfterLenderRevokedBeforeRequest() public {
+        uint256 holdId = _goodHold(lender);
+        vm.prank(guardian);
+        repo.setLenderAllowed(borrower, lender, false);
+        vm.prank(borrower);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.LenderNotAllowed.selector, lender));
+        repo.requestLoan(lender, holdId, BILLS, PRINCIPAL, RATE, TERM, 9000);
+        vm.prank(borrower);
+        repo.releaseUnusedHold(holdId);
+        assertEq(bill.balanceOf(borrower), 100);
+        assertEq(repo.holdRequest(borrower, holdId), 0);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
+    }
+
+    function test_releaseUnusedHoldAfterCapLoweredBeforeRequest() public {
+        uint256 holdId = _goodHold(lender);
+        vm.prank(guardian);
+        repo.setMandate(borrower, PRINCIPAL - 1, RATE, PRINCIPAL);
+        vm.prank(borrower);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.MandateCapExceeded.selector, PRINCIPAL, PRINCIPAL - 1));
+        repo.requestLoan(lender, holdId, BILLS, PRINCIPAL, RATE, TERM, 9000);
+        vm.prank(borrower);
+        repo.releaseUnusedHold(holdId);
+        assertEq(bill.balanceOf(borrower), 100);
+        assertEq(repo.holdRequest(borrower, holdId), 0);
+        assertEq(repo.nextRequestId(), 1);
+    }
+
+    function test_releaseUnusedHoldRejectsPendingAndEverUsedHolds() public {
+        uint256 requestId = _request(lender, PRINCIPAL, RATE, 9000);
+        bytes memory err = abi.encodeWithSelector(OvernightRepo.HoldAlreadyUsed.selector, borrower, 1);
+        vm.prank(borrower);
+        vm.expectRevert(err);
+        repo.releaseUnusedHold(1);
+        assertEq(repo.holdRequest(borrower, 1), requestId);
+        uint256 id = _fill(requestId, lender, RATE);
+        vm.prank(borrower);
+        vm.expectRevert(err);
+        repo.releaseUnusedHold(1);
+        _repay(id);
+        vm.prank(borrower);
+        vm.expectRevert(err);
+        repo.releaseUnusedHold(1);
+        id = _open();
+        vm.warp(block.timestamp + TERM);
+        repo.liquidate(id);
+        vm.prank(borrower);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.HoldAlreadyUsed.selector, borrower, 2));
+        repo.releaseUnusedHold(2);
+        assertTrue(repo.holdInUse(borrower, 1));
+        assertTrue(repo.holdInUse(borrower, 2));
+    }
+
+    function test_releaseUnusedHoldIsOwnerScopedWithoutMandateOrPriceChecks() public {
+        uint256 holdId = _goodHold(lender);
+        vm.prank(stranger);
+        vm.expectRevert(MockBill.NoSuchHold.selector);
+        repo.releaseUnusedHold(holdId);
+        bill.issue(stranger, 3);
+        feed.set(0, block.timestamp);
+        vm.startPrank(stranger);
+        (, uint256 otherHold) = bill.createHoldByPartition(
+            bytes32(uint256(1)), IAtsHold.Hold(3, block.timestamp + GRACE, address(repo), address(0), "")
+        );
+        assertEq(otherHold, holdId);
+        repo.releaseUnusedHold(otherHold);
+        vm.stopPrank();
+        assertEq(bill.balanceOf(stranger), 3);
+        assertEq(bill.balanceOf(borrower), 90);
+        assertEq(bill.getHeldAmountForByPartition(bytes32(uint256(1)), borrower), BILLS);
+        vm.prank(borrower);
+        repo.releaseUnusedHold(holdId);
+        assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_releaseUnusedHoldRejectsWrongEscrowUnknownAndEmptyHold() public {
+        uint256 holdId = _pledge(stranger, lender, BILLS, block.timestamp + GRACE);
+        vm.prank(borrower);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.HoldEscrowMismatch.selector, address(repo), stranger));
+        repo.releaseUnusedHold(holdId);
+        holdId = _goodHold(lender);
+        vm.startPrank(borrower);
+        repo.releaseUnusedHold(holdId);
+        vm.expectRevert(OvernightRepo.ZeroAmount.selector);
+        repo.releaseUnusedHold(holdId);
+        vm.expectRevert(MockBill.NoSuchHold.selector);
+        repo.releaseUnusedHold(99);
+        vm.stopPrank();
+        assertEq(bill.balanceOf(borrower), 90);
+    }
+
+    function test_failedUnusedHoldReleasePreservesCollateral() public {
+        uint256 holdId = _goodHold(lender);
+        vm.mockCall(address(bill), IAtsHold.releaseHoldByPartition.selector, abi.encode(false));
+        vm.prank(borrower);
+        vm.expectRevert(OvernightRepo.ReleaseFailed.selector);
+        repo.releaseUnusedHold(holdId);
+        assertEq(bill.balanceOf(borrower), 90);
+        assertEq(bill.getHeldAmountForByPartition(bytes32(uint256(1)), borrower), BILLS);
+        vm.clearMockedCalls();
+        vm.prank(borrower);
+        repo.releaseUnusedHold(holdId);
+        assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_unusedHoldReleasesAtExpiryAndReclaimsAfterExpiry() public {
+        uint256 expiry = block.timestamp + GRACE;
+        uint256 first = _pledge(address(repo), lender, BILLS, expiry);
+        uint256 second = _pledge(address(repo), lender, BILLS, expiry);
+        vm.warp(expiry);
+        vm.prank(borrower);
+        repo.releaseUnusedHold(first);
+        vm.warp(expiry + 1);
+        vm.startPrank(borrower);
+        vm.expectRevert(MockBill.HoldExpired.selector);
+        repo.releaseUnusedHold(second);
+        bill.reclaimHoldByPartition(IAtsHold.HoldIdentifier(bytes32(uint256(1)), borrower, second));
+        vm.stopPrank();
         assertEq(bill.balanceOf(borrower), 100);
     }
 
@@ -734,6 +865,72 @@ contract OvernightRepoTest is Test {
         assertEq(bill.balanceOf(borrower), 100);
     }
 
+    function test_zeroDebtCannotBeLiquidatedAtTermAndBorrowerRecoversHold() public {
+        uint256 id = _open();
+        vm.startPrank(borrower);
+        cash.approve(address(repo), PRINCIPAL);
+        repo.topUp(id, PRINCIPAL);
+        vm.stopPrank();
+        (,, uint256 debt) = repo.debtOf(id);
+        assertEq(debt, 0);
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.NotLiquidatable.selector, 0, THRESHOLD));
+        repo.liquidate(id);
+        vm.warp(block.timestamp + TERM);
+        vm.mockCallRevert(address(feed), AggregatorV3Interface.latestRoundData.selector, bytes("unavailable"));
+        vm.expectRevert(abi.encodeWithSelector(OvernightRepo.NotLiquidatable.selector, 0, THRESHOLD));
+        repo.liquidate(id);
+        assertEq(bill.totalOwned(lender), 0);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
+        vm.mockCallRevert(
+            address(cash), abi.encodeCall(IERC20.transferFrom, (borrower, lender, 0)), bytes("zero transfer")
+        );
+        vm.expectCall(address(cash), abi.encodeCall(IERC20.transferFrom, (borrower, lender, 0)), uint64(0));
+        _repay(id);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Repaid));
+        assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_cashRejectsOversizedApproval() public {
+        uint256 maximum = uint256(uint64(type(int64).max));
+        vm.startPrank(borrower);
+        cash.approve(address(repo), maximum);
+        vm.expectRevert(abi.encodeWithSelector(Int64ApprovalCash.ApprovalTooLarge.selector, maximum + 1));
+        cash.approve(address(repo), maximum + 1);
+        vm.expectRevert(abi.encodeWithSelector(Int64ApprovalCash.ApprovalTooLarge.selector, type(uint256).max));
+        cash.approve(address(repo), type(uint256).max);
+        vm.stopPrank();
+        assertEq(cash.allowance(borrower, address(repo)), maximum);
+    }
+
+    function test_interestOnlyDebtRemainsLiquidatableAtTerm() public {
+        uint256 id = _open();
+        vm.warp(block.timestamp + 1);
+        vm.startPrank(borrower);
+        cash.approve(address(repo), PRINCIPAL);
+        repo.topUp(id, PRINCIPAL);
+        vm.stopPrank();
+        (uint256 principal, uint256 interest, uint256 debt) = repo.debtOf(id);
+        assertEq(principal, 0);
+        assertEq(interest, 128);
+        assertEq(debt, interest);
+        vm.warp(repo.getLoan(id).openedAt + TERM);
+        repo.liquidate(id);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Liquidated));
+        assertEq(bill.totalOwned(lender), BILLS);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
+    }
+
+    function test_repayExactlyAtHoldExpiryReleasesCollateral() public {
+        uint256 id = _open();
+        uint256 expiry = block.timestamp + TERM + GRACE + 1000;
+        assertEq(repo.getLoan(id).holdExpiry, expiry);
+        vm.warp(expiry);
+        _repay(id);
+        assertEq(bill.balanceOf(borrower), 100);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Repaid));
+    }
+
     function test_onlyBorrowerRepaysAndTopUpAmountRefusals() public {
         uint256 id = _open();
         vm.prank(stranger);
@@ -773,7 +970,7 @@ contract OvernightRepoTest is Test {
         vm.expectRevert();
         repo.repay(id);
         cash.transfer(stranger, cash.balanceOf(borrower));
-        cash.approve(address(repo), type(uint256).max);
+        cash.approve(address(repo), PRINCIPAL);
         vm.expectRevert();
         repo.repay(id);
         vm.stopPrank();
@@ -788,7 +985,7 @@ contract OvernightRepoTest is Test {
         uint256 before_ = cash.balanceOf(lender);
         vm.mockCall(address(bill), IAtsHold.releaseHoldByPartition.selector, abi.encode(false));
         vm.startPrank(borrower);
-        cash.approve(address(repo), type(uint256).max);
+        cash.approve(address(repo), PRINCIPAL);
         vm.expectRevert(OvernightRepo.ReleaseFailed.selector);
         repo.repay(id);
         vm.stopPrank();
@@ -1007,19 +1204,64 @@ contract OvernightRepoTest is Test {
         assertEq(uint8(repo.position(99).state), uint8(OvernightRepo.LoanState.None));
     }
 
-    function test_expiredHoldCannotBeSettledAndBorrowerCanReclaim() public {
+    function test_expiredHoldCanBeRepaidWithoutRelease() public {
         uint256 id = _open();
+        uint256 second = _fill(_request(cheap, PRINCIPAL, RATE, 9000), cheap, RATE);
+        vm.startPrank(borrower);
+        cash.approve(address(repo), 100_000);
+        repo.topUp(id, 100_000);
+        vm.stopPrank();
         vm.warp(block.timestamp + TERM + GRACE + 1001);
         vm.expectRevert(MockBill.HoldExpired.selector);
         repo.liquidate(id);
+        assertEq(repo.outstandingPrincipal(borrower), 2 * PRINCIPAL - 100_000);
+        (,, uint256 debt) = repo.debtOf(id);
+        uint256 before_ = cash.balanceOf(lender);
+        vm.mockCallRevert(address(bill), IAtsHold.releaseHoldByPartition.selector, bytes("expired release"));
+        vm.mockCallRevert(address(bill), IAtsHold.getHoldForByPartition.selector, bytes("hold unavailable"));
+        _repay(id);
+        assertEq(cash.balanceOf(lender), before_ + debt);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Repaid));
+        assertEq(repo.outstandingPrincipal(borrower), PRINCIPAL);
+        assertEq(bill.getHeldAmountForByPartition(bytes32(uint256(1)), borrower), 2 * BILLS);
+        _repay(second);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
         vm.startPrank(borrower);
-        cash.approve(address(repo), type(uint256).max);
-        vm.expectRevert(MockBill.HoldExpired.selector);
-        repo.repay(id);
         bill.reclaimHoldByPartition(IAtsHold.HoldIdentifier(bytes32(uint256(1)), borrower, 1));
+        bill.reclaimHoldByPartition(IAtsHold.HoldIdentifier(bytes32(uint256(1)), borrower, 2));
         vm.stopPrank();
         assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_reclaimedHoldCanStillBeRepaidWithoutAtsCalls() public {
+        uint256 id = _open();
+        vm.warp(block.timestamp + TERM + GRACE + 1001);
+        vm.prank(borrower);
+        bill.reclaimHoldByPartition(IAtsHold.HoldIdentifier(bytes32(uint256(1)), borrower, 1));
+        (,, uint256 debt) = repo.debtOf(id);
+        uint256 before_ = cash.balanceOf(lender);
+        vm.mockCallRevert(address(bill), IAtsHold.getHoldForByPartition.selector, bytes("hold removed"));
+        vm.mockCallRevert(address(bill), IAtsHold.releaseHoldByPartition.selector, bytes("hold removed"));
+        _repay(id);
+        assertEq(cash.balanceOf(lender), before_ + debt);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Repaid));
+        assertEq(bill.balanceOf(borrower), 100);
+    }
+
+    function test_failedCashRepaymentAfterExpiryPreservesStateAndCap() public {
+        uint256 id = _open();
+        vm.warp(repo.getLoan(id).holdExpiry + 1);
+        uint256 before_ = cash.balanceOf(lender);
+        vm.prank(borrower);
+        vm.expectRevert();
+        repo.repay(id);
+        assertEq(cash.balanceOf(lender), before_);
         assertEq(repo.outstandingPrincipal(borrower), PRINCIPAL);
+        assertEq(uint8(repo.getLoan(id).state), uint8(OvernightRepo.LoanState.Open));
+        assertEq(bill.getHeldAmountForByPartition(bytes32(uint256(1)), borrower), BILLS);
+        _repay(id);
+        assertEq(repo.outstandingPrincipal(borrower), 0);
     }
 
     function test_positionReportsOracleFailuresWithoutTrustingThem() public {
@@ -1123,7 +1365,7 @@ contract OvernightRepoTest is Test {
         uint256 id = _open();
         vm.warp(block.timestamp + day);
         vm.startPrank(borrower);
-        cash.approve(address(repo), type(uint256).max);
+        cash.approve(address(repo), amount);
         repo.topUp(id, amount);
         vm.stopPrank();
         assertEq(repo.outstandingPrincipal(borrower), PRINCIPAL - amount);

@@ -58,6 +58,7 @@ contract OvernightRepo is ReentrancyGuard {
         address lender;
         uint256 collateral;
         uint256 holdId;
+        uint256 holdExpiry;
         uint256 principal;
         uint256 accrued;
         uint256 accruedDay;
@@ -292,6 +293,18 @@ contract OvernightRepo is ReentrancyGuard {
         emit RequestCancelled(requestId);
     }
 
+    function releaseUnusedHold(uint256 holdId) external nonReentrant {
+        if (holdInUse[msg.sender][holdId] || holdRequest[msg.sender][holdId] != 0) {
+            revert HoldAlreadyUsed(msg.sender, holdId);
+        }
+        (uint256 amount,, address escrow,,,,) =
+            bill.getHoldForByPartition(IAtsHold.HoldIdentifier(PARTITION, msg.sender, holdId));
+        if (escrow != address(this)) revert HoldEscrowMismatch(address(this), escrow);
+        if (amount == 0) revert ZeroAmount();
+        bool released = bill.releaseHoldByPartition(IAtsHold.HoldIdentifier(PARTITION, msg.sender, holdId), amount);
+        if (!released) revert ReleaseFailed();
+    }
+
     function fillRequest(uint256 requestId, uint256 repoRateBps) external nonReentrant returns (uint256 loanId) {
         Request storage r = _pendingRequest(requestId);
         if (msg.sender != r.lender) revert NotLender(msg.sender);
@@ -300,7 +313,7 @@ contract OvernightRepo is ReentrancyGuard {
         if (r.principal > mandates[r.borrower].approvalAbove && !r.approved) {
             revert GuardianApprovalRequired(requestId);
         }
-        _verifyHold(r.borrower, r.lender, r.holdId, r.collateral, r.termDays);
+        uint256 holdExpiry = _verifyHold(r.borrower, r.lender, r.holdId, r.collateral, r.termDays);
         uint256 price = _checkCapacity(r.collateral, r.principal, r.haircutBps);
         r.state = RequestState.Filled;
         holdInUse[r.borrower][r.holdId] = true;
@@ -312,6 +325,7 @@ contract OvernightRepo is ReentrancyGuard {
         l.lender = r.lender;
         l.collateral = r.collateral;
         l.holdId = r.holdId;
+        l.holdExpiry = holdExpiry;
         l.principal = r.principal;
         l.repoRateBps = repoRateBps;
         l.openedAt = block.timestamp;
@@ -352,10 +366,12 @@ contract OvernightRepo is ReentrancyGuard {
         (,, uint256 debt) = debtOf(loanId);
         outstandingPrincipal[l.borrower] -= l.principal;
         l.state = LoanState.Repaid;
-        cash.safeTransferFrom(l.borrower, l.lender, debt);
-        bool released =
-            bill.releaseHoldByPartition(IAtsHold.HoldIdentifier(PARTITION, l.borrower, l.holdId), l.collateral);
-        if (!released) revert ReleaseFailed();
+        if (debt != 0) cash.safeTransferFrom(l.borrower, l.lender, debt);
+        if (block.timestamp <= l.holdExpiry) {
+            bool released =
+                bill.releaseHoldByPartition(IAtsHold.HoldIdentifier(PARTITION, l.borrower, l.holdId), l.collateral);
+            if (!released) revert ReleaseFailed();
+        }
         emit LoanRepaid(loanId, debt);
     }
 
@@ -375,10 +391,11 @@ contract OvernightRepo is ReentrancyGuard {
 
     function liquidate(uint256 loanId) external nonReentrant {
         Loan storage l = _openLoan(loanId);
+        (,, uint256 debt) = debtOf(loanId);
+        if (debt == 0) revert NotLiquidatable(0, _threshold(l));
         bool byTerm = block.timestamp >= l.openedAt + l.termDays * secondsPerDay;
         if (!byTerm) {
             uint256 value8 = price8() * l.collateral;
-            (,, uint256 debt) = debtOf(loanId);
             uint256 threshold = _threshold(l);
             uint256 debt8 = debt * cashScale;
             if (debt8 * BPS < threshold * value8) {
@@ -477,6 +494,7 @@ contract OvernightRepo is ReentrancyGuard {
     function _verifyHold(address borrower, address lender, uint256 holdId, uint256 collateral, uint256 termDays)
         private
         view
+        returns (uint256)
     {
         (uint256 amount, uint256 expiry, address escrow, address destination,,,) =
             bill.getHoldForByPartition(IAtsHold.HoldIdentifier(PARTITION, borrower, holdId));
@@ -485,6 +503,7 @@ contract OvernightRepo is ReentrancyGuard {
         if (amount != collateral) revert HoldAmountMismatch(amount, collateral);
         uint256 required = block.timestamp + termDays * secondsPerDay + graceSeconds;
         if (expiry < required) revert HoldExpiresTooSoon(expiry, required);
+        return expiry;
     }
 
     function _checkCapacity(uint256 collateral, uint256 principal, uint256 haircut)
