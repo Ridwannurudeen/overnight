@@ -175,7 +175,7 @@ const scenario = z.strictObject({
   start: textInt,
   done: z.boolean(),
   actors: z.strictObject({ agent: actorPlan, bot: actorPlan }),
-  disposition: z.literal("abandoned-unopened").optional(),
+  disposition: z.enum(["abandoned-unopened", "closed-incomplete"]).optional(),
   predecessor: z.uuid().optional(),
 });
 const command = z.discriminatedUnion("kind", [
@@ -217,6 +217,22 @@ const schema = z
     requests: z.record(z.string(), guardian),
     steps: z.record(z.string(), step),
     scenario: scenario.nullable(),
+    trapControl: z
+      .strictObject({
+        id: z.uuid(),
+        predecessor: z.string().min(1),
+        phase: z.enum(["preparing", "running", "closing", "closed-incomplete", "complete"]),
+        closure: z
+          .strictObject({
+            block: textInt,
+            blockHash: hash,
+            event: z.string(),
+            evidenceHash: z.string().regex(/^[0-9a-f]{64}$/),
+          })
+          .optional(),
+      })
+      .optional(),
+    trapArchives: z.record(z.uuid(), scenario.extend({ kind: z.literal("trap"), cli: z.literal(true) })).optional(),
     abandonedScenarios: z
       .record(
         z.uuid(),
@@ -254,14 +270,82 @@ export function createScenarioState(file?: string) {
     steps: {},
     scenario: null,
   }));
+  function reserveTrap(id: string) {
+    z.uuid().parse(id);
+    db.update(s => {
+      const control = s.trapControl;
+      if (control?.phase === "preparing") {
+        if (control.id !== id) throw Error("Another trap reset UUID is already reserved.");
+        return;
+      }
+      const previous =
+        s.scenario ??
+        (control?.phase === "closed-incomplete" && control.closure ? s.trapArchives?.[control.id] : undefined);
+      if (
+        !previous ||
+        (!previous.done && previous.disposition !== "closed-incomplete") ||
+        (control && !["complete", "closed-incomplete"].includes(control.phase)) ||
+        s.active ||
+        s.activeStep ||
+        s.guardianActive
+      )
+        throw Error("Finish the active scenario before preparing a new trap.");
+      if (previous.id === id || s.trapArchives?.[id]) throw Error("A new trap requires an unused UUID.");
+      s.trapControl = {
+        id,
+        predecessor: previous.id,
+        phase: "preparing",
+        ...(control?.phase === "closed-incomplete" ? { closure: control.closure } : {}),
+      };
+    });
+  }
+  function completeTrap(id: string) {
+    db.update(s => {
+      if (s.trapControl?.id !== id || s.trapControl.phase !== "running" || s.scenario?.id !== id || !s.scenario.done)
+        throw Error("The original trap must complete its terminal verification first.");
+      s.trapControl.phase = "complete";
+    });
+  }
+  function closeTrap(id: string, closure: NonNullable<ReturnType<typeof db.read>["trapControl"]>["closure"]) {
+    db.update(s => {
+      if (
+        !closure ||
+        closure.event !== id + "/closed-incomplete" ||
+        s.trapControl?.id !== id ||
+        s.trapControl.phase !== "closing" ||
+        s.scenario?.id !== id ||
+        s.scenario.kind !== "trap" ||
+        !s.scenario.cli ||
+        s.scenario.done ||
+        s.active ||
+        s.activeStep ||
+        s.guardianActive
+      )
+        throw Error("The original incomplete trap requires its reconciled closure proof.");
+      (s.trapArchives ??= {})[id] = { ...s.scenario, kind: "trap", cli: true, disposition: "closed-incomplete" };
+      s.scenario = null;
+      s.trapControl.phase = "closed-incomplete";
+      s.trapControl.closure = closure;
+    });
+  }
   function start(kind: ScenarioKind, now: bigint, newRun = false, cli = false) {
-    const previous = db.read().scenario;
+    const saved = db.read(),
+      previous = saved.scenario,
+      reservation = saved.trapControl?.phase === "preparing" ? saved.trapControl : undefined;
+    if (
+      reservation &&
+      (kind !== "trap" ||
+        !newRun ||
+        !cli ||
+        (previous?.id ?? saved.trapArchives?.[reservation.predecessor]?.id) !== reservation.predecessor)
+    )
+      throw Error("The reserved trap reset must retain its predecessor and UUID.");
     if (previous && (!previous.done || !newRun)) {
       if (previous.kind !== kind)
         throw Error("Finish the existing " + previous.kind + " scenario before starting " + kind + ".");
       return previous.id;
     }
-    const id = randomUUID();
+    const id = reservation?.id ?? randomUUID();
     const base = cashPlan(now);
     const plan = () => ({
       bills: [
@@ -277,13 +361,18 @@ export function createScenarioState(file?: string) {
     db.update(s => {
       if (s.active || s.guardianActive || s.activeStep)
         throw Error("Reconcile the active operation before starting another scenario.");
+      if (previous?.kind === "trap" && previous.cli && previous.done)
+        (s.trapArchives ??= {})[previous.id] = { ...previous, kind: "trap", cli: true };
+      if (reservation) s.trapControl!.phase = "running";
       s.scenario = {
         id,
         kind,
         start: String(now),
-        ...(kind === "slice" && cli && previous?.disposition === "abandoned-unopened"
-          ? { predecessor: previous.id }
-          : {}),
+        ...(reservation
+          ? { predecessor: reservation.predecessor }
+          : kind === "slice" && cli && previous?.disposition === "abandoned-unopened"
+            ? { predecessor: previous.id }
+            : {}),
         ...(cli ? { cli: true as const } : {}),
         done: false,
         actors: { agent: plan(), bot: plan() },
@@ -304,7 +393,7 @@ export function createScenarioState(file?: string) {
       nextInflow: row.inflow.hash ? null : { at: BigInt(row.inflow.dueAt), amount: BigInt(row.inflow.amount) },
     };
   }
-  return { ...db, start, plan };
+  return { ...db, start, plan, reserveTrap, completeTrap, closeTrap };
 }
 export type RunState = ReturnType<typeof createScenarioState>;
 export function readScenarioPlan(actor: Actor, file = RUN_FILE): CashPlan | null {

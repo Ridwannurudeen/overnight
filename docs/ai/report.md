@@ -1628,3 +1628,52 @@ and bytesEqual=true for all three initializers; no calldata byte or application
 code changed. The full public verifier then passed three names, six canonical
 child receipts and six exact sibling denials. All Task9 source gates and the
 independent cold approval remain unchanged. Task9 is complete; Task10 follows.
+
+## Task 10 implementation and root gates, 6 December
+
+The guarded `demo` entry point now reserves a fresh UUID before reset spending,
+normalizes only authenticated prior positions and saves one immutable scenario
+clock. It uses the ordinary coordinator, shared ENS directory, fresh policy
+revalidation and physical HCS outbox. Alpha publication has an original signed
+intent and canonical receipt-block proof. Both borrower openings, the scheduled
+call, positive cure gap, non-term liquidation and safe Beta terminal are bound
+to their original jobs, loans, holds, transactions and historical blocks.
+
+Completed replay is verify-only. Explicit failed closure preserves incomplete
+history, reconciles original signed hashes and its own lost HCS acknowledgement,
+and requires a canonical failure witness, settled balances and physical closure
+readback before a successor. New borrowing and lender actions retain deadline
+and ownership checks after gas funding and at the final signing boundary. An
+operator top-up has its own exact-balance guard rather than the participant's
+guard. The calm twin remains a hypothetical; only the ordinary bot and agent
+coordinator execute financial actions.
+
+The independent read-only reviewer approved all 15 exact source hashes in the
+[frozen manifest](reviews/task10-source-freeze.json), SHA-256
+`04d114acd58e218c8d61e09e7bbe9f88e0532aa20afa3d93db69762f9defe271`.
+[Review and resolved findings](reviews/task10-cold-review.md).
+
+Root verification passed:
+
+- 334 web tests, zero failures or skips, in the final unchanged full run.
+  An earlier full run had 333 passes and one existing launcher child exceed
+  its 15-second bound. That unchanged launcher passed in isolation and again
+  in the final full run. No timeout or assertion was weakened.
+- 59 ENS tests, zero failures or skips, including the WSL Sepolia fork at
+  block 12280273, hash
+  `0xac99bb116f65b3fafa2d830226c74fe65ce75e9a32e9e6a4651861ec7cb0d07b`.
+  Its 64 local transactions used 14829109 gas. The guest Anvil process and
+  launching Windows process were confirmed absent afterward. These are local
+  fork transactions, not public Sepolia broadcasts.
+- Both package typechecks, strict lint on every changed web TypeScript file,
+  and the production build, including all eight generated pages and traces.
+  The existing generated-CSS import-order warning remains.
+- 142 contract tests, zero failures, and the existing Hedera-only skip; isolated
+  compilation used Solc `0.8.35+commit.47b9dedd`. Both approved feed/market
+  creation-bytecode pins match. The temporary gate configuration was removed.
+
+These are implementation and verification results. No public Task 10 run is
+claimed in this checkpoint; its actual transactions and results follow below
+after execution. The owner assigned video/presentation and submission prefill
+to Claude; Codex retains the authorized build, live testnet runs and scoped
+deployment. Final submission still requires the owner's explicit yes.

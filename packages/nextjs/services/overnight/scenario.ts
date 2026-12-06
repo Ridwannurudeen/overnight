@@ -119,7 +119,16 @@ async function finish(d: SliceDeps, verify?: () => Promise<void>) {
     });
   });
 }
-export async function runTrap(d: ScenarioDeps, level: NoticeLevel) {
+export async function runTrap(
+  d: ScenarioDeps,
+  level: NoticeLevel,
+  proof?: {
+    sleep(seconds: bigint): Promise<void>;
+    verifyUnopened(actor: Actor, id: string): Promise<void>;
+    beforeLiquidation(loanId: bigint): Promise<void>;
+    verify(): Promise<void>;
+  },
+) {
   const run = current(d, "trap"),
     start = BigInt(run.start),
     effective = start + DEMO.marginCallLeadSeconds;
@@ -130,8 +139,17 @@ export async function runTrap(d: ScenarioDeps, level: NoticeLevel) {
     threshold: String(DEMO.marginThresholdBps),
     at: String(effective),
   };
-  const bot = await chooseLender("alpha", d, "bot", run.id + "/bot-open", "borrow", trap);
-  const agent = await chooseLender("beta", d, "agent", run.id + "/agent-open", "borrow", trap);
+  const horizon = BigInt(run.actors.agent.inflow.dueAt);
+  if (run.actors.bot.inflow.dueAt !== String(horizon))
+    throw Error("Both borrowers must retain the original inflow horizon.");
+  const opening = (actor: Actor) =>
+    proof && {
+      horizon,
+      sleep: proof.sleep,
+      verifyUnopened: (id: string) => proof.verifyUnopened(actor, id),
+    };
+  const bot = await chooseLender("alpha", d, "bot", run.id + "/bot-open", "borrow", trap, opening("bot"));
+  const agent = await chooseLender("beta", d, "agent", run.id + "/agent-open", "borrow", trap, opening("agent"));
   await d.waitUntil(start + DEMO.payrollDueSeconds);
   await payScenarioBill(d, "bot", "payroll");
   await payScenarioBill(d, "agent", "payroll");
@@ -153,10 +171,11 @@ export async function runTrap(d: ScenarioDeps, level: NoticeLevel) {
   const uncured = await scenarioTick("bot", d, run.id + "/bot-margin", { type: "refuse" });
   if (uncured.decision.action.type !== "refuse") throw Error("The bot found a different response to the margin call.");
   await d.waitUntil(effective);
+  await proof?.beforeLiquidation(loanId);
   await scenarioStep(d, "bot", "liquidate", { kind: "liquidate", loanId: String(loanId) });
   const safe = await scenarioTick("agent", d, run.id + "/agent-safe", { type: "wait" });
   if (safe.decision.reason !== "loan-safe") throw Error("The agent's loan is not safe.");
-  await finish(d);
+  await finish(d, proof?.verify);
   return { bot, agent, uncured, safe };
 }
 export async function runGuardian(d: ScenarioDeps) {

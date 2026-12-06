@@ -14,6 +14,7 @@ import { DecisionJournalVersionError, RUN_FILE, createScenarioState } from "./ru
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import type { Address } from "viem";
 
 export async function withSigning(work: (context: () => Context) => Promise<unknown>) {
   return exclusive("overnight/web-signing", async () => {
@@ -36,7 +37,12 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
         throw error;
       }
       const kind = run.activeStep && run.steps[run.activeStep]?.command.kind;
-      if ((run.scenario?.cli && !run.scenario.done) || kind === "inflow" || kind === "mandate")
+      if (
+        (run.trapControl && run.trapControl.phase !== "complete") ||
+        (run.scenario?.cli && !run.scenario.done) ||
+        kind === "inflow" ||
+        kind === "mandate"
+      )
         throw new ApiError(
           409,
           "A CLI scenario step is awaiting its operator. Resume it in the CLI before using these controls.",
@@ -71,6 +77,7 @@ export async function publishNotice(
   ctx: Context,
   name: string,
   notice: string,
+  run?: { runId: string; resolver: Address; verifyOnly: boolean },
 ): Promise<{ transactionId: string | null }> {
   const parent = ctx.store.parent,
     market = ctx.store.market;
@@ -108,12 +115,12 @@ export async function publishNotice(
           return;
         }
         const hash = stdout.trim();
-        if (hash === "unchanged") resolveResult({ transactionId: null });
+        if (hash === "unchanged" && !run) resolveResult({ transactionId: null });
         else if (/^0x[0-9a-fA-F]{64}$/.test(hash)) resolveResult({ transactionId: hash });
         else reject(new ApiError(502, "ENS returned an unrecognized confirmation."));
       },
     );
     child.stdin?.on("error", () => reject(new ApiError(502, "The ENS publisher could not receive the notice.")));
-    child.stdin?.end(JSON.stringify({ parent, name, notice, market: market.address, address: lender.address }));
+    child.stdin?.end(JSON.stringify({ parent, name, notice, market: market.address, address: lender.address, ...run }));
   });
 }

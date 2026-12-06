@@ -7,6 +7,7 @@ import { minedBlock, requireCanonical } from "../../ens/src/registration";
 import { overnightRepoAbi } from "../services/overnight/abi";
 import {
   type RemainingRole,
+  completedRemainder,
   ensureAccounts,
   remainingCommands,
   remainingRoles,
@@ -182,7 +183,7 @@ export async function verifyMarketOffers(
   }
   return offers;
 }
-async function checkDirectory(
+export async function checkDirectory(
   ctx: Context,
   client: Reader,
   network: SliceNetwork,
@@ -370,6 +371,107 @@ export async function readOriginalAssociation(
     });
   }
   return value;
+}
+
+export async function verifyCompletedDirectory(ctx: Context, network: SliceNetwork = sliceNetwork()) {
+  if (!completedRemainder(ctx) || !ctx.store.remainder?.directory || !ctx.store.remainder.accountsBlock)
+    throw new PreparationError("The complete original Task 9 proof is required.");
+  const stage = ctx.store.remainder,
+    parent = stage.parent,
+    accountsBlock = stage.accountsBlock!,
+    savedDirectory = stage.directory!;
+  const repaid = await executeSlice(ctx, { completedOnly: true, historicalOnly: true, network });
+  if (
+    stage.runId !== repaid.runId ||
+    stage.repaymentHash !== repaid.terminal.hash ||
+    stage.repaymentBlock !== repaid.terminal.block ||
+    stage.repaymentBlockHash !== repaid.terminal.blockHash ||
+    stage.market !== repaid.market ||
+    parent !== ctx.store.parent
+  )
+    throw new PreparationError("The directory prerequisite differs from its original repaid slice.");
+  const accountHead = await network.head!(BigInt(accountsBlock.number));
+  if (accountHead.number < BigInt(repaid.terminal.block) || accountHead.hash !== accountsBlock.hash)
+    throw new PreparationError("The original account proof block changed.");
+  const accounts = await verifyRemainingAccounts(ctx, BigInt(accountsBlock.number));
+  const associated = {
+    alpha: await readOriginalAssociation(ctx, network, "alpha", roleAccount(ctx, "alpha").address, "names"),
+    gamma: await readOriginalAssociation(ctx, network, "gamma", roleAccount(ctx, "gamma").address, "names"),
+    bot: await readOriginalAssociation(ctx, network, "bot", roleAccount(ctx, "bot").address, "names"),
+  };
+  const history = await remainingHistory(ctx, network, BigInt(accountsBlock.number), associated);
+  if (
+    JSON.stringify(history.map(({ phase, hash, status }) => ({ phase, hash, status }))) !==
+    JSON.stringify(stage.receiptIds)
+  )
+    throw new PreparationError("The original account receipt inventory changed.");
+  if (!(await network.canonical(accountHead.number, accountsBlock.hash)))
+    throw new PreparationError("The original account proof block changed during verification.");
+  const { client, wallet } = await projectClients();
+  const deny = async () => {
+    throw new PreparationError("Historical directory verification cannot sign or fund.");
+  };
+  const readonlyWallet = {
+    ...wallet,
+    prepareTransactionRequest: deny,
+    signTransaction: deny,
+    sendTransaction: deny,
+    sendRawTransaction: deny,
+  };
+  const funding = await fundLenderBalances(
+    client,
+    readonlyWallet,
+    {
+      runId: stage.runId,
+      repaymentHash: stage.repaymentHash,
+      repaymentBlock: stage.repaymentBlock,
+      repaymentBlockHash: stage.repaymentBlockHash,
+      market: evmAddress.parse(stage.market),
+      parent,
+      parentHash: stage.parentHash,
+      lenders: {
+        alpha: evmAddress.parse(roleAccount(ctx, "alpha").address),
+        beta: evmAddress.parse(roleAccount(ctx, "beta").address),
+        gamma: evmAddress.parse(roleAccount(ctx, "gamma").address),
+      },
+    },
+    {
+      read: () => stage.funding,
+      save: () => {
+        throw new PreparationError("Historical funding cannot change.");
+      },
+    },
+    true,
+  );
+  const create = (input: DirectoryInput) => createDirectoryChild(client, readonlyWallet, input);
+  const proofs = {
+    beta: await publishChild(directoryInput(ctx, parent, "beta"), create),
+    alpha: await publishChild(directoryInput(ctx, parent, "alpha"), create),
+    gamma: await publishChild(directoryInput(ctx, parent, "gamma"), create),
+  };
+  if (lenders.some(role => proofs[role].childHash !== stage.directory!.children[role]))
+    throw new PreparationError("An original child registration changed.");
+  const original = await checkDirectory(
+    ctx,
+    client,
+    network,
+    proofs,
+    savedDirectory.sepolia,
+    savedDirectory.hedera,
+    true,
+  );
+  const head = minedBlock(await client.getBlock()),
+    hedera = await network.head!();
+  const current = await checkDirectory(
+    ctx,
+    client,
+    network,
+    proofs,
+    { number: String(head.number), hash: head.hash },
+    { number: String(hedera.number), hash: hedera.hash },
+    false,
+  );
+  return { repaid, accounts, funding, original, current, children: proofs };
 }
 
 export async function runRemainder(

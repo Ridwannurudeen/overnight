@@ -56,6 +56,7 @@ export interface HcsTransport {
     topic: string | null,
     wire: string | undefined,
     provision: string,
+    mirrorOnly?: true,
   ): Promise<Ack | { failure: string } | null>;
   send(id: string, topic: string | null, wire: string | undefined, provision: string): Promise<Ack>;
 }
@@ -73,6 +74,7 @@ export type AuditAttempt = {
 export interface AuditPort {
   evidence?(runId: string): AuditAttempt[];
   reconcileEvidence?(runId: string): Promise<void>;
+  verifyReadback?(runId: string): Promise<void>;
   write(
     record: AuditRecord,
     evidence: unknown,
@@ -100,7 +102,7 @@ export function createAudit(options: {
   fetcher?: typeof fetch;
   initialTopic?: string | null;
   onTopic?: (id: string) => void | Promise<void>;
-}): AuditPort & Required<Pick<AuditPort, "evidence" | "reconcileEvidence">> {
+}): AuditPort & Required<Pick<AuditPort, "evidence" | "reconcileEvidence" | "verifyReadback">> {
   const { transport } = options;
   const state = journal(options.file, schema, () => ({
     v: 1 as const,
@@ -213,6 +215,39 @@ export function createAudit(options: {
   return {
     assertIdle,
     reconcileEvidence: runId => exclusive(state.key, () => reconcileAttempts(state.read(), runId)),
+    verifyReadback: runId =>
+      exclusive(state.key, async () => {
+        const saved = state.read();
+        checkPin(saved.topicId);
+        const entries = saved.entries.filter(entry => entry.id.startsWith(runId + "/"));
+        if (!saved.topicId || !entries.length) throw Error("The run has no physical HCS readback proof.");
+        const check = async (delivery: Delivery, topic: string | null, wire?: string) => {
+          if (!delivery.ack || !delivery.attempts.length) throw Error("The physical HCS receipt is missing.");
+          if (
+            !delivery.attempts.some(attempt => attempt.ack && evidenceJson(attempt.ack) === evidenceJson(delivery.ack))
+          )
+            throw Error("The logical HCS acknowledgement lacks its original physical receipt.");
+          for (const attempt of delivery.attempts) {
+            const found = await transport.lookup(attempt.id, topic, wire, saved.provisionId, true);
+            if (
+              !found ||
+              (attempt.ack
+                ? "failure" in found || evidenceJson(validAck(found, topic)) !== evidenceJson(attempt.ack)
+                : !attempt.failure || !("failure" in found) || found.failure !== attempt.failure)
+            )
+              throw Error("The physical HCS readback differs from its original receipt.");
+          }
+        };
+        await check(saved.creation, null);
+        for (const entry of entries) {
+          if (
+            digest(entry.body) !== entry.record.sha256 ||
+            evidenceJson(encodeRecord(entry.id, entry.record)) !== evidenceJson(entry.parts.map(part => part.wire))
+          )
+            throw Error("The physical HCS readback lacks its original wire bytes.");
+          for (const part of entry.parts) await check(part.delivery, saved.topicId, part.wire);
+        }
+      }),
     evidence(runId) {
       const saved = state.read(),
         rows: AuditAttempt[] = [];
@@ -340,7 +375,7 @@ function nativeTransport(ctx: Context): HcsTransport {
       const sdk = await import("@hiero-ledger/sdk");
       return sdk.TransactionId.generate(ctx.operator.accountId).toString();
     },
-    async lookup(id, topic, wire, provision) {
+    async lookup(id, topic, wire, provision, mirrorOnly) {
       const [payer, time] = nativeId.parse(id).split("@"),
         mirrorId = payer + "-" + time.replace(".", "-");
       const answer = await mirrorJson(MIRROR + "/transactions/" + mirrorId, fetch, true);
@@ -360,6 +395,7 @@ function nativeTransport(ctx: Context): HcsTransport {
       if (!row) {
         const failed = rows.find(r => r.result !== "DUPLICATE_TRANSACTION" && r.result !== "UNKNOWN");
         if (failed) return { failure: failed.result };
+        if (mirrorOnly) return null;
         if (Date.now() / 1000 - Number(time) > 180) return null;
         const sdk = await import("@hiero-ledger/sdk"),
           client = sdk.Client.forTestnet();

@@ -118,6 +118,8 @@ export function gasFundedContext(
     },
   };
   const ledger = getLedger(live);
+  const fundingContext: Context = { ...ctx, beforeSign: live.beforeSign };
+  const fundingLedger = getLedger(fundingContext);
   // Funding is a separate journaled operator send. Complete it before entering the borrower's signing lock.
   live.beforeSend = async (id, command) => {
     const signer = command.signer === "operator" ? operator : roleAccount(ctx, command.signer).address;
@@ -151,7 +153,7 @@ export function gasFundedContext(
       put(ctx, () => {
         budget[key] = { address: signer, required: String(needed), amount: String(deficit) };
       });
-    const r = await transact(ctx, ledger, key, funding);
+    const r = await transact(fundingContext, fundingLedger, key, funding);
     const p = await confirmed(network, r.hash, operator, signer, "0x", deficit);
     if ((await network.balance(signer, p.block)) < needed) throw Error("The funded balance cannot cover this step.");
     await unchanged(network, p);
@@ -215,6 +217,7 @@ export type SliceEvidence = {
 };
 type Options = {
   completedOnly?: true;
+  historicalOnly?: true;
   deps?: Pick<RunDeps, "offers" | "audit" | "plan" | "state">;
   network?: SliceNetwork;
   report?: (e: SliceEvidence) => void;
@@ -230,6 +233,8 @@ export async function executeSlice(
   ctx: Context,
   options: Options & { abandonId?: string; readonlyOffers?: RunDeps["offers"] } = {},
 ) {
+  if (options.historicalOnly && !options.completedOnly)
+    throw Error("Historical slice verification requires completed-only mode.");
   const network = options.network ?? sliceNetwork();
   const operator = ctx.operator.account.address,
     beta = roleAccount(ctx, "beta").address,
@@ -265,8 +270,12 @@ export async function executeSlice(
       previous.start === slice?.start &&
       !previous.disposition;
     const closed = stage?.directory ? completedRemainder(ctx) : false;
+    const closedTrap =
+      snapshot.trapControl?.phase === "closed-incomplete" &&
+      snapshot.trapControl.closure &&
+      snapshot.trapArchives?.[snapshot.trapControl.id]?.disposition === "closed-incomplete";
     const historical =
-      previous?.id !== slice?.id &&
+      ((previous && previous.id !== slice?.id) || (!previous && closedTrap)) &&
       closed &&
       stage &&
       slice?.terminal &&
@@ -276,20 +285,37 @@ export async function executeSlice(
       stage.repaymentHash === slice.terminal?.hash &&
       stage.repaymentBlock === slice.terminal.block &&
       stage.repaymentBlockHash === slice.terminal.blockHash;
+    const archivedRead = options.historicalOnly && historical;
+    const unresolvedPointer =
+      !!slice &&
+      ((snapshot.active && (!snapshot.jobs[snapshot.active] || snapshot.active.startsWith(slice.id + "/"))) ||
+        (snapshot.activeStep &&
+          (!snapshot.steps[snapshot.activeStep] || snapshot.activeStep.startsWith(slice!.id + "/"))) ||
+        (snapshot.guardianActive &&
+          (!snapshot.requests[snapshot.guardianActive] ||
+            snapshot.requests[snapshot.guardianActive].source.startsWith(slice.id + "/"))));
+    const unfinishedOwn =
+      !slice ||
+      Object.entries(snapshot.jobs).some(([id, j]) => id.startsWith(slice!.id + "/") && !j.done) ||
+      Object.entries(snapshot.steps).some(([id, s]) => id.startsWith(slice!.id + "/") && !s.done) ||
+      Object.values(snapshot.requests).some(r => r.source.startsWith(slice!.id + "/") && !r.complete);
     if (
       !slice?.terminal ||
       !slice.anchor ||
       abandonId !== undefined ||
-      !previous?.done ||
+      (!previous?.done && !archivedRead) ||
       (!!stage?.directory && !closed) ||
       (!original && !historical) ||
       archives[slice.id] ||
-      snapshot.active ||
-      snapshot.activeStep ||
-      snapshot.guardianActive ||
-      Object.values(snapshot.jobs).some(j => !j.done) ||
-      Object.values(snapshot.steps).some(s => !s.done) ||
-      Object.values(snapshot.requests).some(r => !r.complete)
+      (archivedRead && unresolvedPointer) ||
+      unfinishedOwn ||
+      (!archivedRead &&
+        (snapshot.active ||
+          snapshot.activeStep ||
+          snapshot.guardianActive ||
+          Object.values(snapshot.jobs).some(j => !j.done) ||
+          Object.values(snapshot.steps).some(s => !s.done) ||
+          Object.values(snapshot.requests).some(r => !r.complete)))
     )
       throw Error("A completed repaid slice and an idle operator are required.");
     if (!closed) {
