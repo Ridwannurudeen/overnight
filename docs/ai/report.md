@@ -1495,3 +1495,86 @@ the real public Hedera RPC. Beta's CashShim association is false at its
 original funding block43979376 and true at association block43979381. Both
 canonical headers were rechecked after the reads. These were read-only calls.
 No Task9 funding or Alpha/Gamma registration has run at this checkpoint.
+
+## Task 9 live funding: remaining accounts and all three lender gas balances
+
+On bf6695a, the guarded funding operation completed against the original
+Task8b repayment and existing overnight.eth parent. Root independently verified
+all six fresh Mirror numeric-ID/EVM identities, distinct addresses, exact setup
+transaction sender/destination/calldata/value, historical association, mandatory
+receipt inventory, borrower mandates and all six lender permissions. At canonical
+Hedera block 43992150, hash `0xc65e6df25fce5eaac0b7a5db6a65cf2fe45de2b97dd65bee7d2b017ab0c18796`,
+Alpha/Gamma each hold 2000000 cash cents, the bot has 10000 cash cents/11 free
+bills/0 held/0 debt, and the agent retains 1009873 cash cents/11 free/0 held/0 debt.
+Beta cash exactly matches the original repayment-block balance.
+
+| Role | Hedera testnet ID | EVM address |
+| --- | --- | --- |
+| alpha | 0.0.11757276 | 0x87b20D26623bC99332f3ACaBAd7B66F739771Fd8 |
+| beta | 0.0.11752489 | 0xF8ef6A9C885F29Ef80e632aDD625940F55aA9CEa |
+| gamma | 0.0.11757281 | 0x9d306c99B9E392F37253c004aFf2eF61C8Bd3d22 |
+| agent | 0.0.11752498 | 0x8E1046B4d5715C25683F8dFD2243Bda5E2961f6b |
+| bot | 0.0.11757295 | 0x33e348161Be3907740f500Bf4C369737Ca5B159a |
+| guardian | 0.0.11752507 | 0xada3954C05Ad916f1a1A50ae71a1FD5956D366dB |
+
+### Confirmed Hedera setup effects
+
+| Phase | Receipt | Block | Charged fee, tinybar |
+| --- | --- | --- | --- |
+| setup/alpha/fund | [success](https://hashscan.io/testnet/transaction/0x4b4df1d4cd7149029eaf14c957b42fec3f583ae339419e01bbe3191d9dc79f38) | 43992017 | 103335690 |
+| setup/alpha/associate | [success](https://hashscan.io/testnet/transaction/0x1731e696469702d219a96997c1b27a20fd4028c7d5f8a3b3a2b6f1f9b766cf81) | 43992024 | 123502960 |
+| setup/alpha/allowlist | [success](https://hashscan.io/testnet/transaction/0xde258d4ff60e95b88f9861f3b79a80a1999ca2c62658e827cff8bb419108850b) | 43992029 | 18671950 |
+| setup/gamma/fund | [success](https://hashscan.io/testnet/transaction/0x13a347d9e6f81c8f4ad33e7f33ab33ad5fbe878c9b77429e8d07f02785c42108) | 43992036 | 103335690 |
+| setup/gamma/associate | [success](https://hashscan.io/testnet/transaction/0xe8530ceb17f9c52b081480fd000b46c2ee3a8d5056dfa36248378796d9a6041c) | 43992044 | 123502960 |
+| setup/gamma/allowlist | [success](https://hashscan.io/testnet/transaction/0x89d2935c4586bc27e27119a332a321a799faab249867084ca8ba06ca2cb59a50) | 43992049 | 18671950 |
+| setup/bot/fund | [success](https://hashscan.io/testnet/transaction/0x6131ddacbfd18e3045ac2740f53c5a81206f1b9c54ef74120bf264965d01041b) | 43992055 | 103335690 |
+| setup/bot/associate | [success](https://hashscan.io/testnet/transaction/0x6e0f6803121dbb4be5e7bf52c720fc7aba59cfa26c83390d5cfbfbe7584945e7) | 43992062 | 123502960 |
+| setup/bot/allowlist | [success](https://hashscan.io/testnet/transaction/0x9b426c7bd05c988b5ae2c00d49d0f327de1cb900ed62ff76115574b6f626edab) | 43992067 | 18669910 |
+| setup/alpha/mint | [success](https://hashscan.io/testnet/transaction/0x11953113806bec8df9c4ae51179ece93156a63d112011c281adf3af708215687) | 43992074 | 22889310 |
+| setup/alpha/terms | [success](https://hashscan.io/testnet/transaction/0xff10e78a1ef249442d71fc21e089b430391aa54372c309424246af0b67a54af7) | 43992080 | 15893640 |
+| setup/gamma/mint | [success](https://hashscan.io/testnet/transaction/0xa9f17d6f7c7e6f8e9fdd9f0d747dd7d27147a4b3fc29c2aef49d479b9a0d8234) | 43992086 | 22889310 |
+| setup/gamma/terms | [success](https://hashscan.io/testnet/transaction/0x14b8a062def4bf2bacbe6a6eb27be1efe9df47c791337870066cf84d16ad24f4) | 43992093 | 15895680 |
+| setup/bot/cash | [success](https://hashscan.io/testnet/transaction/0xe07d868442ef95185aac7d4c6fd545a5e1446371531467683a7121662259a3a3) | 43992098 | 6265520 |
+| setup/bot/bills | [success](https://hashscan.io/testnet/transaction/0x3b9f2742140ad11c4275b940bd831b902cbb0b0f027b3c0468b0233293984c0c) | 43992103 | 68272680 |
+| setup/bot/guardian | [success](https://hashscan.io/testnet/transaction/0x6ed4ff767234c472e178a5b96e18b78faeec016ba6efab2117249a1fd6c5b158) | 43992110 | 8300590 |
+| setup/bot/mandate | [success](https://hashscan.io/testnet/transaction/0x0605fa0ee367e03f2ef6a34e8164a478b9483bec71e29c2c956c2879bddc7e93) | 43992117 | 16420640 |
+| setup/agent/allow/alpha | [success](https://hashscan.io/testnet/transaction/0x32da9785446065134dbeb21007e8b4d0b1331a4b2aa9fd73abe253accf2587ba) | 43992125 | 8875360 |
+| setup/agent/allow/gamma | [success](https://hashscan.io/testnet/transaction/0x9b3cc0e93292fc1edec2d8b2ac9ad8c6d8f69cc0bc4130874dafd55d70352aa3) | 43992131 | 8875360 |
+| setup/bot/allow/alpha | [success](https://hashscan.io/testnet/transaction/0xe2c063929f5b2fb8ab06e94502952fc9c80fc29f68db1b2fae17a346fab2b4ee) | 43992138 | 8873320 |
+| setup/bot/allow/beta | [success](https://hashscan.io/testnet/transaction/0x39cb316f2b59e45dc77e1301a13b16be220c89279a47e8b7a273f7a98abe61b8) | 43992144 | 8873320 |
+| setup/bot/allow/gamma | [success](https://hashscan.io/testnet/transaction/0x8674b707aae85a6e96966dd35ae8d3e9b25d991b8948e0e7de3559a116bb23f2) | 43992150 | 8873320 |
+
+All 22 Hedera effects succeeded. Actual charged fees across payers total
+9.57727810 HBAR; submitted native funding value is separately 15.000000000000000000 HBAR.
+These are different quantities. No missing fee lookup was treated as zero.
+
+### Confirmed Sepolia native funding
+
+| Lender | Receipt | Sampled balance, wei | Transfer, wei | Block |
+| --- | --- | --- | --- | --- |
+| alpha | [success](https://sepolia.etherscan.io/tx/0x7badd00ed124f8f2fb1178dc38fae4aca3c7f64f27cddab41c71e3274abafbef) | 0 | 5000000000000000 | 12280424 |
+| beta | [success](https://sepolia.etherscan.io/tx/0xe9c3a9fa0ac124cd029c8d972573297a0888a2657f80f954977c487719007221) | 0 | 5000000000000000 | 12280425 |
+| gamma | [success](https://sepolia.etherscan.io/tx/0x18b57fb897cd089a7a85d67b66a49739856f2d1de25a9c4eb1b4b7b12de41b91) | 0 | 5000000000000000 | 12280452 |
+
+Each original deficit was 0.005 ETH. Root checked canonical sampled and receipt
+blocks, empty input, original project payer, exact destination/value and a
+receipt-block destination balance at least0.005 ETH. Total funding is 0.015 ETH;
+the three measured native transfer gas charges total 61161078000 wei.
+
+The first invocation stopped while rechecking existing Beta ENS evidence.
+Read-only probes reproduced PublicNode historical-state-unavailable errors;
+Tenderly and ethPandaOps independently passed complete original transaction,
+record and current membership checks. The Tenderly resume completed all 22
+Hedera effects and two Sepolia payments, then returned an RPC error with Gamma
+unconfirmed. Both public providers returned no Gamma receipt; ethPandaOps also
+returned no transaction, payer latest/pending nonce 10 and Gamma balance 0.
+The supported resume through ethPandaOps retained every prior hash and confirmed
+Gamma using the exact original saved hash. No replacement funding intent or
+second Hedera setup effect was created. The precise failing RPC request in
+the original sanitized exception is unproven.
+
+Root independent verification first stopped on an HTTP transport error. After
+public availability probes passed, the unchanged read-only checker passed in
+full: six accounts, 22 setup receipts, three native payments and eight original
+ENS receipts. No funded command was rerun for that read-only check. Alpha/Gamma
+name creation and isolation proof remain the next step.
