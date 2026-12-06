@@ -11,7 +11,8 @@ The initial release is `383c11e`, installed at `/opt/overnight/releases/383c11e`
 `/opt/overnight/current` selects the active release. Node 24.21.0, Next 15.5.29,
 sharp 0.35.5 and libvips 8.18.7 were verified on Linux x64. Production compilation,
 typechecking, lint, eight static pages and traces passed. A native PNG pixel
-round trip passed. The same source passed all 341 serialized web tests locally.
+round trip passed. The latest full local run recorded in the [build report](ai/report.md)
+passed all 345 serialized web tests.
 
 Build a new release without credentials or private journals present:
 

@@ -91,7 +91,7 @@ The full trap run (bot liquidated, agent safe) has not yet completed cleanly at 
 
 ## Run it from a clean clone
 
-Use Node 24.21.0 (the version in `.nvmrc`), Yarn 3.2.3 (committed under `.yarn/releases`) and Foundry 1.7.1. The verified deployment compiler is Solidity 0.8.35+commit.47b9dedd. `foundry.toml` selects Cancun but does not pin solc, so select 0.8.35 explicitly for the contract tests.
+Use Node 24.21.0 (the version in `.nvmrc`), Yarn 3.2.3 (committed under `.yarn/releases`), Foundry 1.7.1 and `make`. The `forge` command must be the Foundry binary, not the unrelated npm package named `forge`. The verified deployment compiler is Solidity 0.8.35+commit.47b9dedd. `foundry.toml` selects Cancun but does not pin solc, so select 0.8.35 explicitly for the contract tests.
 
 ```bash
 git clone --recurse-submodules "<PUBLIC REPO URL>" overnight
@@ -101,6 +101,14 @@ npm --prefix packages/ens ci --include=dev --ignore-scripts
 ```
 
 For an existing clone, run `git submodule update --init --recursive`. Skip lifecycle builds during installation; the Foundry workspace's install hook otherwise copies an environment template.
+
+Build the contracts before running the web tests:
+
+```bash
+node .yarn/releases/yarn-3.2.3.cjs foundry:compile
+```
+
+The root script runs the Foundry workspace's `compile` script, which calls `make compile`; that Makefile target runs `forge compile`. This creates `packages/foundry/out`, which the web tests need. Without those artifacts, 11 web tests fail in a clean clone.
 
 Run the verification gates from the repository root:
 
