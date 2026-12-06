@@ -326,7 +326,8 @@ export const describe = (code: string): Entry =>
     ? codes[code]
     : { short: label(code).replace(/^./, c => c.toUpperCase()), detail: "", tone: "neutral" };
 
-export const verification = new Set([
+/** ENS records checked against the Hedera contract. */
+export const ensChecks = new Set([
   "name-unresolved",
   "records-missing",
   "records-malformed",
@@ -336,9 +337,10 @@ export const verification = new Set([
   "lender-mismatch",
   "haircut-mismatch",
   "threshold-mismatch",
-  "guardian-missing",
-  "lender-not-allowed",
 ]);
+/** Treasury mandate rules, applied after the ENS checks and still before pricing. */
+export const mandateChecks = new Set(["guardian-missing", "lender-not-allowed"]);
+export const verification = new Set([...ensChecks, ...mandateChecks]);
 export const mismatchSubject: Record<string, string> = {
   "haircut-mismatch": "haircut",
   "threshold-mismatch": "liquidation threshold",

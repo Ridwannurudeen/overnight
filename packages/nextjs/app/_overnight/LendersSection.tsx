@@ -111,7 +111,7 @@ export function LendersSection({ state }: { state: DashboardState }) {
                       </ExternalLink>
                       {block ? (
                         <Pill tone="danger">{describe(block).short}</Pill>
-                      ) : known.length > 0 ? (
+                      ) : known.length > 0 && o.rate !== null ? (
                         <Pill tone="success">Terms match chain</Pill>
                       ) : null}
                     </div>

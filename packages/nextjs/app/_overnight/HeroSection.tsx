@@ -3,6 +3,7 @@ import {
   type Tone,
   actionText,
   describe,
+  ensChecks,
   groupRuns,
   isBorrow,
   money,
@@ -10,7 +11,6 @@ import {
   short,
   shortMoment,
   units,
-  verification,
 } from "./labels";
 import {
   ExternalLink,
@@ -167,8 +167,11 @@ export function HeroSection({
   const block = a.agent.block ?? a.bot.block;
   const split = recordedSplit(state.records);
   const verdicts = (a.agent.decision ?? a.bot.decision ?? state.floorRule)?.verdicts;
-  const blocked = (verdicts?.filter(v => verification.has(v.reason)).length ?? 0) + state.rejected.length;
-  const found = state.lenders.length + state.rejected.length;
+  const blocked = new Set([
+    ...(verdicts ?? []).filter(v => ensChecks.has(v.reason)).map(v => v.name),
+    ...state.rejected.map(r => r.name),
+  ]).size;
+  const found = new Set([...state.lenders.map(l => l.name), ...state.rejected.map(r => r.name)]).size;
   const sameDue = split && split.agent.inputs.due === split.bot.inputs.due ? split.agent.inputs.due : null;
   return (
     <div className="relative">
