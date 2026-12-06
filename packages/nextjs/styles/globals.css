@@ -308,17 +308,6 @@ html {
   opacity: 80%;
 }
 
-.hedera-gradient {
-  background: linear-gradient(135deg, #8259ef 0%, #0031ff 100%);
-}
-
-.hedera-gradient-text {
-  background: linear-gradient(135deg, #8259ef 0%, #0031ff 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
 /* Motion: one easing, short budgets, every entrance ends at a visible default. */
 @keyframes ov-rise {
   from {
