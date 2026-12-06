@@ -86,7 +86,7 @@ function SplitRow({
           e.preventDefault();
           onInspect(record.sequence);
         }}
-        className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-ov-info-line sm:min-h-9 bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
+        className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info sm:min-h-9"
       >
         HCS #{record.sequence}
       </a>

@@ -73,7 +73,7 @@ function Proofs({ r, open, toggle }: { r: Rec; open: boolean; toggle: () => void
             aria-expanded={open}
             aria-controls={id}
             onClick={toggle}
-            className="inline-flex min-h-11 items-center gap-1 rounded-md border border-ov-line-strong px-2 sm:min-h-8 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s3"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md border border-ov-line-strong px-2 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s3 sm:min-h-8"
           >
             {open ? (
               "Hide extra proofs"
@@ -118,7 +118,7 @@ function Details({ r, open, toggle }: { r: Rec; open: boolean; toggle: () => voi
         aria-expanded={open}
         aria-controls={id}
         onClick={toggle}
-        className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] font-medium text-ov-t2 sm:min-h-9 transition-colors duration-150 hover:text-ov-t1"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] font-medium text-ov-t2 transition-colors duration-150 hover:text-ov-t1 sm:min-h-9"
       >
         <ChevronDownIcon
           aria-hidden="true"
