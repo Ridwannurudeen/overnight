@@ -155,7 +155,7 @@ export function TrustEvidenceSection({
                       <button
                         type="button"
                         onClick={() => onInspect(r.sequence)}
-                        className="inline-flex min-h-9 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
+                        className="inline-flex min-h-11 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 sm:min-h-9 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
                       >
                         HCS #{r.sequence}
                       </button>

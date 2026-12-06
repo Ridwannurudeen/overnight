@@ -99,7 +99,7 @@ export function TreasuryDesk({ initial }: { initial: DashboardState }) {
               <button
                 type="button"
                 onClick={() => void refresh()}
-                className="inline-flex min-h-9 items-center gap-1.5 font-semibold underline underline-offset-4"
+                className="inline-flex min-h-11 items-center gap-1.5 font-semibold underline underline-offset-4 sm:min-h-9"
               >
                 <ArrowPathIcon aria-hidden="true" className="h-4 w-4" />
                 Retry

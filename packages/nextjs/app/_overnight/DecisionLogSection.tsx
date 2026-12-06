@@ -73,7 +73,7 @@ function Proofs({ r, open, toggle }: { r: Rec; open: boolean; toggle: () => void
             aria-expanded={open}
             aria-controls={id}
             onClick={toggle}
-            className="inline-flex min-h-8 items-center gap-1 rounded-md border border-ov-line-strong px-2 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s3"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md border border-ov-line-strong px-2 sm:min-h-8 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s3"
           >
             {open ? (
               "Hide extra proofs"
@@ -118,7 +118,7 @@ function Details({ r, open, toggle }: { r: Rec; open: boolean; toggle: () => voi
         aria-expanded={open}
         aria-controls={id}
         onClick={toggle}
-        className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-[13px] font-medium text-ov-t2 transition-colors duration-150 hover:text-ov-t1"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] font-medium text-ov-t2 sm:min-h-9 transition-colors duration-150 hover:text-ov-t1"
       >
         <ChevronDownIcon
           aria-hidden="true"
@@ -231,7 +231,7 @@ function Row({
             target="_blank"
             rel="noreferrer"
             aria-label={"HCS message " + r.sequence + " on the Hedera mirror node (opens in a new tab)"}
-            className="inline-flex min-h-8 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
+            className="inline-flex min-h-11 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 sm:min-h-8 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
           >
             HCS #{r.sequence}
           </a>

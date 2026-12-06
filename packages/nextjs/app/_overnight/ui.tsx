@@ -166,7 +166,7 @@ export function TxChip({ hash, status }: { hash: string; status: string }) {
       rel="noreferrer"
       title={hash + " · " + word}
       aria-label={"Transaction " + hash + ", " + word + ", on HashScan (opens in a new tab)"}
-      className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-ov-line bg-ov-s2 px-2 font-mono text-xs tracking-[-0.01em] text-ov-t2 transition-colors duration-150 hover:border-ov-line-strong hover:text-ov-t1"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-ov-line bg-ov-s2 sm:min-h-8 px-2 font-mono text-xs tracking-[-0.01em] text-ov-t2 transition-colors duration-150 hover:border-ov-line-strong hover:text-ov-t1"
     >
       <Icon
         aria-hidden="true"

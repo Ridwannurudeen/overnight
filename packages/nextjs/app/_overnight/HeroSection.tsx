@@ -86,7 +86,7 @@ function SplitRow({
           e.preventDefault();
           onInspect(record.sequence);
         }}
-        className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
+        className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-ov-info-line sm:min-h-9 bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
       >
         HCS #{record.sequence}
       </a>
@@ -336,7 +336,7 @@ export function HeroSection({
               disabled={refreshing}
               aria-label="Refresh live state now"
               title="Refresh live state now"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-ov-line text-ov-t2 transition-colors duration-150 hover:border-ov-line-strong hover:text-ov-t1"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] border border-ov-line text-ov-t2 sm:h-9 sm:w-9 transition-colors duration-150 hover:border-ov-line-strong hover:text-ov-t1"
             >
               <ArrowPathIcon aria-hidden="true" className={`h-4 w-4 ${refreshing ? "ov-spin-once" : ""}`} />
             </button>
