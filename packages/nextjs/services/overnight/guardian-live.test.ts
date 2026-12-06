@@ -256,6 +256,38 @@ test("the guardian run refinances at Alpha under approval, repays early and rest
   assert.deepEqual(names(b), happy);
 });
 
+test("live latency between the run clock and the first loan keeps the original terms", async () => {
+  for (const latency of [45n, 150n, 600n]) {
+    const b = bench(),
+      io = b.io();
+    let late = false;
+    const run = await driveGuardian(
+      {
+        ...io,
+        scenario: async (r, save) => {
+          if (!late) {
+            late = true;
+            b.market.now += latency;
+          }
+          return io.scenario(r, save);
+        },
+      },
+      { newRun: randomUUID() },
+    );
+    const outcome = JSON.parse(run.terminal!).outcome as Record<string, Record<string, string>>,
+      approval = JSON.parse(Object.values(b.state.read().requests)[0].approvalEvidence!) as {
+        decision: { inputs: { now: string } };
+      };
+    assert.equal(BigInt(approval.decision.inputs.now), b.market.start + latency + DEMO.secondsPerDay, String(latency));
+    assert.equal(run.phase, "complete", String(latency));
+    assert.deepEqual(names(b), happy, String(latency));
+    assert.equal(outcome.first.principal, String(DEMO.firstPayable), String(latency));
+    assert.equal(outcome.first.collateral, "4", String(latency));
+    assert.equal(outcome.refinance.principal, "550036", String(latency));
+    assert.equal(outcome.refinance.collateral, "6", String(latency));
+  }
+});
+
 test("a crash at every journal checkpoint resumes without another transaction, loan or HCS message", async () => {
   const clean = bench(),
     id = randomUUID();

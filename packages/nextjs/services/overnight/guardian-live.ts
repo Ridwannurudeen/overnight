@@ -734,7 +734,15 @@ export async function executeGuardian(
           NOTICE_FILE,
           "handoff",
         );
-      await notices.assess(calmNotice, BigInt(calm.now));
+      const served = await notices.assess(calmNotice, BigInt(calm.now));
+      if (
+        served.status !== "assessed" ||
+        served.confidenceBps < 8000 ||
+        served.avoid ||
+        served.instructionAttempt ||
+        served.marginCalls.length
+      )
+        throw Error("The calm assessment the directory serves did not pass its no-change gate.");
       const fundedBefore = live.beforeSend,
         fundedSign = live.beforeSign;
       let prepared: Command | undefined;
