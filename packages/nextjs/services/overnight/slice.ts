@@ -273,10 +273,20 @@ export async function executeSlice(
       previous.start === slice?.start &&
       !previous.disposition;
     const closed = stage?.directory ? completedRemainder(ctx) : false;
+    const control = snapshot.trapControl;
+    const closedTrapId =
+      control?.phase === "closed-incomplete"
+        ? control.id
+        : control?.phase === "preparing" && control.predecessor !== control.id
+          ? control.predecessor
+          : undefined;
+    const archivedTrap = closedTrapId ? snapshot.trapArchives?.[closedTrapId] : undefined;
     const closedTrap =
-      snapshot.trapControl?.phase === "closed-incomplete" &&
-      snapshot.trapControl.closure &&
-      snapshot.trapArchives?.[snapshot.trapControl.id]?.disposition === "closed-incomplete";
+      closedTrapId &&
+      control?.closure?.event === closedTrapId + "/closed-incomplete" &&
+      archivedTrap?.id === closedTrapId &&
+      archivedTrap.disposition === "closed-incomplete" &&
+      !archivedTrap.done;
     const historical =
       ((previous && previous.id !== slice?.id) || (!previous && closedTrap)) &&
       closed &&

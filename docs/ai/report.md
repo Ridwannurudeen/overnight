@@ -1890,6 +1890,81 @@ isolation and the future completed-trap public projection are preserved:
 [brief](prompts/task10-state-recovery.md),
 [review](reviews/task10-state-recovery-review.md).
 
+### Original failed trap closed after restoration
+
+The guarded closure completed successfully for the original UUID
+7b909fd6-aad7-48ac-87a3-5b4e45a448ac. Both loans are settled, expired holds
+reclaimed, borrower cash and eleven free bills restored, and the physical
+closure message verified through HCS. Its disposition remains
+closed-incomplete with done=false in the archive. It does not count as either
+required successful trap proof.
+
+Root's independent public-receipt checker verified all30 financial records
+and15 physical HCS records in the cumulative inventory, with every fee
+available. The recovery delta below adds eight financial effects and five
+HCS parts. Its2.36363749HBAR total includes the already listed fresh agent
+repayment; it is not an additional charge for that transaction. No new native
+gas-funding value was transferred. The original22 financial records and all
+earlier receipt IDs remain preserved.
+
+| Recovery effect | Transaction | Actual fee, HBAR |
+| --- | --- | ---: |
+| Fresh agent3 repayment | [Receipt](https://hashscan.io/testnet/transaction/0xe9252603e7bcd39830434b5a96a4a375554a3707ab24c6172f143ae239cf1ffa) | 0.12992754 |
+| Reclaim agent hold | [Receipt](https://hashscan.io/testnet/transaction/0xe87a93bec91f34be52e2d3c6520e1a2d0a2af8d4093cb79b4ae6067e3699540d) | 0.29035554 |
+| Restore agent cash | [Receipt](https://hashscan.io/testnet/transaction/0xaebd238ee5d1873d68d85942aeebae7e88344a396e04b26c0e9c1e9cb0f2347d) | 0.06415032 |
+| Fund bot debt deficit | [Receipt](https://hashscan.io/testnet/transaction/0x4df73f83603f160c779c92b7d926664a43390a901b811fb0acbc2e92a31f98dd) | 0.06415032 |
+| Bounded bot approval | [Receipt](https://hashscan.io/testnet/transaction/0x9b4f31163b51df0a991a2e9cf195efc0385a8c59d6838a38c618f8f3ab88c9e0) | 1.26501480 |
+| Repay bot2 | [Receipt](https://hashscan.io/testnet/transaction/0x52f1cfeb0a6114b89b5da6085cc2053203427fb087cf62df51aaf0e8c09bb2bc) | 0.12992754 |
+| Reclaim bot hold | [Receipt](https://hashscan.io/testnet/transaction/0x24cf4f759b152ff6a981b331fab1405dbe6493643bc4948b49fd00c0c3418d08) | 0.29033814 |
+| Restore bot cash | [Receipt](https://hashscan.io/testnet/transaction/0x222e1de6858167efbfd06ccda3b78b4d9086946f7cbaad7b6a59c72c295a33a0) | 0.06412944 |
+| Closure HCS sequence24 | [Receipt](https://hashscan.io/testnet/transaction/0.0.11751425-1796554225-028321925) | 0.01427890 |
+| Closure HCS sequence25 | [Receipt](https://hashscan.io/testnet/transaction/0.0.11751425-1796554242-965698202) | 0.01427890 |
+| Closure HCS sequence26 | [Receipt](https://hashscan.io/testnet/transaction/0.0.11751425-1796554261-090851708) | 0.01427890 |
+| Closure HCS sequence27 | [Receipt](https://hashscan.io/testnet/transaction/0.0.11751425-1796554275-126074471) | 0.01427890 |
+| Closure HCS sequence28 | [Receipt](https://hashscan.io/testnet/transaction/0.0.11751425-1796554294-960635314) | 0.00852825 |
+
+The first new clean run has now started with unused UUID
+6e44e505-e1a3-40c0-9ae6-dc227fda6e1c. New traps use clockVersion2 and the
+explicit900-second deadline; the failed predecessor retains its original
+600-second clock. Its remaining original unknown intent bindings are still
+unknown and were not reused. No clean full trap success is claimed yet.
+
+### Reset resume hardening and clean-run admission
+
+The first clean admission stopped without reserving its UUID or creating any
+financial row. A guarded reader confirmed the original closed control and null
+scenario remained intact. An isolated read-only diagnostic observed an empty
+getSubregistry response during the directory prerequisite. Fresh direct probes
+through ethPandaOps and PublicNode both verified chain11155111, the deployment
+at latest and block12280500, and16000bytes of root code. A complete read-only
+directory replay then verified all historical and current Alpha/Beta/Gamma
+members, with all original journal fingerprints unchanged. No contract address
+was changed or verification bypassed.
+
+Independent review found a separate deterministic restart defect: after a new
+reservation persists with scenario=null, the historical slice gate did not
+recognize the retained failed predecessor. Root first reproduced that rejection,
+then joined the reserved predecessor, exact closure event and archived failed
+UUID. Six mismatched joins still reject. The paid preparing path now additionally
+authenticates the original predecessor closure or completed terminal before
+using its references or resetting funds. Same-ID and no-selector replay reach
+that guard. Wrong reservation IDs, predecessor, phase, digest and missing proof
+are covered with no additional financial or HCS sends.
+
+The exact frozen source passed all341 serialized web tests, zero skips or
+failures, in256035.996ms, typechecking, strict lint and the production build.
+The two focused regressions passed as well. Independent cold approval:
+[brief](prompts/task10-reset-resume.md), [review](reviews/task10-reset-resume-review.md).
+The verified closure is pinned to block44001455, hash
+0x9ecb2ce9028abdf7dfb50aeb9b80181fbb9db575cd3518b2756e731139e76710.
+
+The latest owner instruction authorizes Claude as an extras-only builder in a
+separate worktree and branch, starting E1. Codex retains Tasks10/11, all live
+writes, journal/server ownership, independent review and final merge. Claude
+does only WSL Anvil fork tests and cannot sign live. Root has made no offers.ts
+or ENS records.ts changes. The first ENS-only E1 commit has a separate
+[preliminary review](reviews/extras-e1-f280abf.md); that is not merge approval.
+
 ## Task12 production hosting
 
 The public release383c11e is serving [Overnight](https://overnight.gudman.xyz/).

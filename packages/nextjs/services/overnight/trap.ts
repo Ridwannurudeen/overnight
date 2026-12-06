@@ -1354,6 +1354,31 @@ export async function verifyTrapSigningBoundary(
     save();
   }
 }
+export async function verifyTrapResetPredecessor(
+  ctx: Context,
+  run: TrapRun,
+  state: RunState,
+  audit: AuditPort,
+  network: SliceNetwork,
+  previous: TrapRun | undefined,
+) {
+  const control = state.read().trapControl;
+  if (control?.id !== run.id || control.phase !== "preparing" || control.predecessor !== run.predecessor)
+    throw Error("The preparing trap differs from its original predecessor and CLI fence.");
+  if (!previous) {
+    if (ctx.store.slice?.id !== run.predecessor || !ctx.store.slice.terminal)
+      throw Error("The initial trap requires its verified repaid slice predecessor.");
+    return;
+  }
+  if (previous.id !== run.predecessor || !["complete", "closed-incomplete"].includes(previous.phase))
+    throw Error("The predecessor has no verified terminal disposition.");
+  if (previous.phase === "closed-incomplete") await verifyFailedClosure(ctx, previous, state, audit, network);
+  else
+    await verifyTrapTerminal(ctx, previous, state, audit, network, () => {
+      throw Error("The predecessor requires its original completed terminal.");
+    });
+}
+
 export async function executeTrap(
   ctx: Context,
   options: {
@@ -1505,6 +1530,7 @@ export async function executeTrap(
     }
     if (current.phase === "preparing") {
       const previous = db.read().runs[current.predecessor];
+      await verifyTrapResetPredecessor(live, current, state, audit, network, previous);
       const expected =
         previous?.phase === "closed-incomplete"
           ? previous.closeReferences!
@@ -1518,8 +1544,6 @@ export async function executeTrap(
                   : previous.references.bot,
               }
             : { agent: ctx.store.slice!.terminal!.loanId, bot: null };
-      if (previous && previous.phase !== "complete" && previous.phase !== "closed-incomplete")
-        throw Error("The predecessor has no verified terminal disposition.");
       for (const [id, operation] of Object.entries(ctx.store.operations))
         if (
           operation.status === "active" &&

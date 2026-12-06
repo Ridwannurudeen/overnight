@@ -24,6 +24,7 @@ import {
   trapJournal,
   trapTransactions,
   verifyTrapAudit,
+  verifyTrapResetPredecessor,
   verifyTrapSigningBoundary,
 } from "./trap";
 import assert from "node:assert/strict";
@@ -629,6 +630,41 @@ test("failed closure recovers its original lost HCS acknowledgement before stric
   assert.equal(financialSends, 0);
   assert.equal(run.phase, "closed-incomplete");
   assert.equal(state.read().trapArchives![id].done, false);
+  const successor = newTrapRun(context, randomUUID(), run.id, padHex("0x24", { size: 32 }));
+  state.reserveTrap(successor.id);
+  await verifyTrapResetPredecessor(context, successor, state, audit, network, run);
+  const reserved = state.read().trapControl!;
+  for (const change of [
+    (s: typeof reserved) => {
+      s.id = randomUUID();
+    },
+    (s: typeof reserved) => {
+      s.predecessor = randomUUID();
+    },
+    (s: typeof reserved) => {
+      s.phase = "running";
+    },
+    (s: typeof reserved) => {
+      s.closure!.evidenceHash = digest("wrong closure");
+    },
+  ]) {
+    state.update(s => {
+      change(s.trapControl!);
+    });
+    await assert.rejects(verifyTrapResetPredecessor(context, successor, state, audit, network, run));
+    state.update(s => {
+      s.trapControl = structuredClone(reserved);
+    });
+  }
+  await assert.rejects(verifyTrapResetPredecessor(context, successor, state, audit, network, undefined));
+  await assert.rejects(
+    verifyTrapResetPredecessor(context, successor, state, audit, network, { ...run, id: randomUUID() }),
+  );
+  await assert.rejects(
+    verifyTrapResetPredecessor(context, successor, state, audit, network, { ...run, phase: "running" }),
+  );
+  assert.equal(hcs.rows.length, count);
+  assert.equal(financialSends, 0);
 });
 
 test("cross-journal completion and closure acknowledgements resume their original disposition without another send", () => {

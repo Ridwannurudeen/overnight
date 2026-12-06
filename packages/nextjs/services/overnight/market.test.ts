@@ -755,9 +755,58 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
       attempt: null,
     };
   assert.deepEqual((await completedOnly()).terminal, result.terminal);
+  const failedTrap = randomUUID();
+  state.reserveTrap(failedTrap);
+  state.start("trap", 2000n, true, true);
+  state.update(s => {
+    s.trapControl!.phase = "closing";
+  });
+  state.closeTrap(failedTrap, {
+    block: priorBlock.number,
+    blockHash: priorBlock.hash,
+    event: failedTrap + "/closed-incomplete",
+    evidenceHash: digest("closed fixture"),
+  });
+  const historical = () => executeSlice(f.ctx, { completedOnly: true, historicalOnly: true, deps, network });
+  assert.deepEqual((await historical()).terminal, result.terminal);
+  state.reserveTrap(randomUUID());
+  assert.equal(state.read().scenario, null);
+  assert.deepEqual((await historical()).terminal, result.terminal);
+  const reserved = state.read();
+  for (const change of [
+    (s: typeof reserved) => {
+      s.trapControl!.predecessor = randomUUID();
+    },
+    (s: typeof reserved) => {
+      s.trapControl!.closure!.event = randomUUID() + "/closed-incomplete";
+    },
+    (s: typeof reserved) => {
+      delete s.trapArchives![failedTrap];
+    },
+    (s: typeof reserved) => {
+      s.trapArchives![failedTrap].id = randomUUID();
+    },
+    (s: typeof reserved) => {
+      s.trapArchives![failedTrap].done = true;
+    },
+    (s: typeof reserved) => {
+      s.trapControl!.id = failedTrap;
+    },
+  ]) {
+    state.update(change);
+    await assert.rejects(historical(), /completed.*slice/);
+    state.update(s => {
+      s.trapControl = structuredClone(reserved.trapControl);
+      s.trapArchives = structuredClone(reserved.trapArchives);
+    });
+  }
+  assert.deepEqual(f.names(), sent);
+  assert.equal(hcs.rows.length, audited);
   for (const r of stage.receiptIds) delete f.ctx.store.transactions[r.phase];
   state.update(s => {
     s.scenario = originalScenario;
+    delete s.trapControl;
+    delete s.trapArchives;
   });
   delete f.ctx.store.remainder;
   audit.flush = originalFlush;
