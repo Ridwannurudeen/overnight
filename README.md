@@ -72,9 +72,7 @@ flowchart LR
 
 The ENS records are the only place a lender's rate, maximum principal and notice exist. The agent cannot borrow from a lender it cannot find there. Each lender has its own resolver with scoped roles, so a lender can write its own records and cannot write a sibling's. The live deployment shows this: all six directed attempts by one lender to edit another's notice are denied with `EACUnauthorizedAccountRoles`. These are `eth_call` simulations, so nobody paid gas to fail.
 
-ENSIP-28 (Name Owned Accounts, a draft) is a planned extra for binding a Sepolia name to a Hedera account. It would require a lender's EIP-712 consent for its chain 296 account and reject proof copied from another name. The handoff does not establish that this extra is merged or that live consent writes are confirmed.
-
-<!-- CODEX: keep this paragraph only if the E1 consent check has merged and live consent writes are confirmed. Otherwise delete it. Do not claim it in the submission if it is not live. -->
+An ENSIP-28 consent check (Name Owned Accounts, a draft) for binding a Sepolia name to a Hedera account is built and tested on the `extras-ens` branch. It is not merged and no consent records are written live.
 
 ## Evidence
 
@@ -85,9 +83,7 @@ All of this is on testnet. Links are to HashScan, the Hedera mirror node and Sep
 - **Decision log.** Decisions and outcomes are on HCS topic `0.0.11754099`. The desk reads them back from the mirror node.
 - **Public desk.** The site shows the three discovered lenders, Gamma's mismatch rejection, the loans, the live feed and the HCS history, and has a box to try a lender notice.
 
-<!-- CODEX: after two clean successful Task 10 runs, add the trap run here with loan ids, the margin call, the liquidation hash, the measured surplus and the agent's safe Beta loan. Until then the sentence below stays. -->
-
-The full trap run (bot liquidated, agent safe) has not yet completed cleanly at the time of this draft. The report records the earlier attempt and why it did not count.
+The full live trap run (bot liquidated, agent safe) did not complete. The first attempt opened real loans for both borrowers and paid payroll, then failed at the margin call step and was closed as incomplete. Later attempts stopped before opening a loan, because the delay between a decision and its execution was longer than one 60 second demo day. The margin call and liquidation are covered by the contract test suite, and the report records every attempt and why it did not count.
 
 ## Run it from a clean clone
 
