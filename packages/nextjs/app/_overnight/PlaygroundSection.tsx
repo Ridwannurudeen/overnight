@@ -374,7 +374,11 @@ export function PlaygroundSection({ state }: { state: DashboardState }) {
                 <p id="pg-scenario" className="flex items-center gap-2 text-sm font-medium text-ov-t1">
                   <span className={stepBadge}>2</span>Load a test, or skip and write your own
                 </p>
-                <div role="group" aria-labelledby="pg-scenario" className="mt-3 grid gap-2 sm:grid-cols-3">
+                <div
+                  role="group"
+                  aria-labelledby="pg-scenario"
+                  className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-1"
+                >
                   {scenarios.map((x, i) => {
                     const on = active === x.id;
                     return (
