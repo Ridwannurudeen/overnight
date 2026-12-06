@@ -5,14 +5,14 @@ import { safeDiscoveryRejection } from "./discovery-reasons";
 import type { Ledger } from "./ledger";
 import type { NoticeCache } from "./notices";
 import type { LenderOffer } from "./types";
-import { type Address, type PublicClient, isAddress, parseAbi } from "viem";
-
-export { discoverLenders } from "../../../ens/src/index";
+import { type Address, type PublicClient, isAddress, isAddressEqual, parseAbi } from "viem";
+import { z } from "zod/v4";
 
 export type OfferSources = {
   discover(parent: string): Promise<DiscoveryResult>;
   chain(lender: Address): Promise<NonNullable<LenderOffer["chain"]> | null>;
   notices: NoticeCache;
+  beta?: { address?: Address; accountId?: string | null; mirror(address: Address): Promise<unknown> };
 };
 export type LoadedOffers = {
   offers: LenderOffer[];
@@ -52,6 +52,11 @@ export function createChainOfferReader(
   };
 }
 
+const mirrorAccount = z.object({
+  account: z.string(),
+  evm_address: z.custom<Address>(a => typeof a === "string" && isAddress(a)),
+});
+
 export async function loadOffers(
   sources: OfferSources,
   parent: string,
@@ -64,7 +69,30 @@ export async function loadOffers(
   if (!isAddress(market) || BigInt(market) === 0n) throw new Error("Market address is invalid.");
   const result = await sources.discover(parent);
   const loaded: LoadedOffers = { offers: [], rejected: result.rejected.map(safeDiscoveryRejection), notices: {} };
+  const betaName = "beta." + parent;
   for (const lender of result.lenders) {
+    if (sources.beta && lender.name === betaName) {
+      const { address, accountId, mirror } = sources.beta;
+      let matches = false;
+      if (
+        address &&
+        accountId &&
+        isAddressEqual(lender.account, address) &&
+        lender.hederaAccountId === accountId &&
+        isAddressEqual(lender.lendingContract, market) &&
+        result.lenders.filter(row => row.name === betaName).length === 1
+      ) {
+        const row = mirrorAccount.safeParse(await mirror(address).catch(() => null));
+        matches = row.success && row.data.account === accountId && isAddressEqual(row.data.evm_address, address);
+      }
+      if (!matches) {
+        loaded.rejected.push({
+          name: lender.name,
+          reason: "Beta ENS and Hedera account identities could not be verified.",
+        });
+        continue;
+      }
+    }
     let chain: LenderOffer["chain"];
     try {
       chain = await sources.chain(lender.account);

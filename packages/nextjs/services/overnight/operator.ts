@@ -7,9 +7,8 @@ import { exclusive } from "./journal";
 import { type Context, loadContext, requireTestnetGo } from "./ledger";
 import { createMarket } from "./market";
 import { NOTICE_FILE, NoticeCacheVersionError, createNoticeCache, readNoticeAssessments } from "./notices";
-import { createChainOfferReader, discoverLenders, loadOffers } from "./offers";
-import { DEMO, lenders } from "./params";
-import { dashboard } from "./public-runtime";
+import { lenders } from "./params";
+import { dashboard, directory } from "./public-runtime";
 import type { RunDeps } from "./run";
 import { DecisionJournalVersionError, RUN_FILE, createScenarioState } from "./run-state";
 import { execFile } from "node:child_process";
@@ -37,7 +36,7 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
         throw error;
       }
       const kind = run.activeStep && run.steps[run.activeStep]?.command.kind;
-      if (kind === "inflow" || kind === "mandate")
+      if ((run.scenario?.cli && !run.scenario.done) || kind === "inflow" || kind === "mandate")
         throw new ApiError(
           409,
           "A CLI scenario step is awaiting its operator. Resume it in the CLI before using these controls.",
@@ -52,7 +51,7 @@ export async function withSigning(work: (context: () => Context) => Promise<unkn
     }
   });
 }
-export function runDeps(ctx: Context): RunDeps {
+export function runDeps(ctx: Context, providers?: Parameters<typeof directory>[1]): RunDeps {
   const notices = createNoticeCache(assessAnnouncement, NOTICE_FILE, "handoff");
   const market = createMarket(ctx),
     state = createScenarioState(RUN_FILE);
@@ -62,19 +61,9 @@ export function runDeps(ctx: Context): RunDeps {
     plan: actor => state.plan(actor),
     audit: createHcsAudit(ctx),
     offers: async () => {
-      if (!ctx.store.market || !ctx.store.parent)
-        throw new ApiError(503, "The market and lender directory must be configured.");
-      return loadOffers(
-        {
-          discover: discoverLenders,
-          chain: createChainOfferReader(ctx.store.market.address, ctx.desk.token.address),
-          notices,
-        },
-        ctx.store.parent,
-        ctx.store.market.address,
-        DEMO.cashDecimals,
-        await market.chainNow(),
-      );
+      const result = await directory(notices, providers);
+      if (result.issues.length) throw new ApiError(503, "The market and lender directory must be configured.");
+      return result;
     },
   };
 }

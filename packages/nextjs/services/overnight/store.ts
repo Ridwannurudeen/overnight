@@ -74,6 +74,43 @@ const storeSchema = z.object({
     })
     .nullable()
     .default(null),
+  slice: z
+    .strictObject({
+      id: z.uuid(),
+      start: digits,
+      maturity: digits,
+      feed: address,
+      market: address,
+      lender: address,
+      borrower: address,
+      betaName: z.string().min(1),
+      cash: address,
+      bill: address,
+      anchor: z.strictObject({ hash: hex32, block: digits, blockHash: hex32 }).nullable(),
+      gas: z.record(z.string(), z.strictObject({ address, required: digits, amount: digits })),
+      terminal: z
+        .strictObject({
+          hash: hex32,
+          block: digits,
+          blockHash: hex32,
+          loanId: digits,
+          principal: digits,
+          outstandingPrincipal: digits,
+          lenderName: z.string().min(1),
+          lender: address,
+          borrower: address,
+          rateBps: digits,
+          floorBps: digits,
+          freeBills: digits,
+          heldBills: digits,
+          cash: digits,
+          unpaidPayroll: digits,
+          buffer: digits,
+          inflowHash: hex32,
+        })
+        .nullable(),
+    })
+    .optional(),
   deployments: z
     .partialRecord(
       z.enum(["feed", "market"]),
@@ -208,7 +245,7 @@ const publicLoan = loan.pick({ loanId: true, requestId: true, lenderName: true }
   opening: opening.pick({ id: true, phase: true }).nullable().default(null),
 });
 const publicStore = storeSchema.pick({ market: true, feed: true, parent: true, topicId: true }).extend({
-  accounts: z.array(account.pick({ role: true, address: true })),
+  accounts: z.array(account.pick({ role: true, address: true, accountId: true }).partial({ accountId: true })),
   loans: z.object({ agent: publicLoan, bot: publicLoan }),
 });
 export function readPublicStore(file = ".overnight.json") {

@@ -411,10 +411,17 @@ export function createMarket(ctx: Context): MarketPort {
       root = prefix(flow.id);
     let admission: LenderDecision | undefined;
     const accept = (snapshot: readonly LenderOffer[]) => {
-      admission = signingTerms(snapshot, signer, r.lender, requiredMarket(ctx), {
-        thresholdFloorBps: r.thresholdFloorBps,
-        maxRateBps: r.rateBps,
-      });
+      admission = signingTerms(
+        snapshot,
+        signer,
+        r.lender,
+        requiredMarket(ctx),
+        {
+          thresholdFloorBps: r.thresholdFloorBps,
+          maxRateBps: r.rateBps,
+        },
+        ctx.store.parent,
+      );
       if (admission.reason !== "accepted") {
         const refusal = admission;
         put(ctx, () => {

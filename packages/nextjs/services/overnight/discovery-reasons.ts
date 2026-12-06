@@ -1,6 +1,7 @@
 import { endpointProtocols, keys } from "../../../ens/src/records";
 
 const directoryReasons = new Set([
+  "Beta ENS and Hedera account identities could not be verified.",
   "Noncanonical lender label",
   "Lender is outside the parent subregistry",
   "Name resolves through an unexpected resolver",

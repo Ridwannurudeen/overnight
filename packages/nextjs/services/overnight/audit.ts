@@ -59,7 +59,20 @@ export interface HcsTransport {
   ): Promise<Ack | { failure: string } | null>;
   send(id: string, topic: string | null, wire: string | undefined, provision: string): Promise<Ack>;
 }
+export type AuditAttempt = {
+  phase: string;
+  chunk: number | null;
+  transactionId: string | null;
+  status: "queued" | "unconfirmed" | "success" | "failed";
+  topicId: string | null;
+  sequence: number | null;
+  link: string | null;
+  topicLink: string | null;
+  messageLink: string | null;
+};
 export interface AuditPort {
+  evidence?(runId: string): AuditAttempt[];
+  reconcileEvidence?(runId: string): Promise<void>;
   write(record: AuditRecord, evidence: unknown, eventId?: string): Promise<{ sequence: number }>;
   read(limit: number): Promise<PublishedRecord[]>;
   flush(): Promise<number>;
@@ -81,7 +94,7 @@ export function createAudit(options: {
   fetcher?: typeof fetch;
   initialTopic?: string | null;
   onTopic?: (id: string) => void | Promise<void>;
-}): AuditPort {
+}): AuditPort & Required<Pick<AuditPort, "evidence" | "reconcileEvidence">> {
   const { transport } = options;
   const state = journal(options.file, schema, () => ({
     v: 1 as const,
@@ -112,7 +125,7 @@ export function createAudit(options: {
     };
     for (const attempt of [...current.attempts].reverse()) {
       if (attempt.failure) continue;
-      const found = await transport.lookup(attempt.id, topic, wire, s.provisionId);
+      const found = attempt.ack ?? (await transport.lookup(attempt.id, topic, wire, s.provisionId));
       if (found && "failure" in found) {
         state.update(d => {
           locate(d, id, index).attempts.find(a => a.id === attempt.id)!.failure = found.failure;
@@ -133,15 +146,16 @@ export function createAudit(options: {
     }
     return confirm(attempt.id, await transport.send(attempt.id, topic, wire, s.provisionId));
   }
-  async function collectLateCopies(
+  async function inspectAttempts(
     id: string | null,
     index: number,
     topic: string | null,
     wire: string | undefined,
     delivery: Delivery,
     provision: string,
+    includePending: boolean,
   ) {
-    if (!delivery.ack || delivery.attempts.length < 2) return;
+    if (!includePending && !delivery.ack) return;
     for (const attempt of delivery.attempts.filter(a => !a.ack && !a.failure)) {
       const found = await transport.lookup(attempt.id, topic, wire, provision);
       if (!found) continue;
@@ -152,14 +166,20 @@ export function createAudit(options: {
       });
     }
   }
+  async function reconcileAttempts(initial: z.infer<typeof schema>, runId?: string) {
+    checkPin(initial.topicId);
+    const scoped = runId !== undefined,
+      entries = scoped ? initial.entries.filter(e => e.id.startsWith(runId + "/")) : initial.entries;
+    if (!scoped || entries.length)
+      await inspectAttempts(null, 0, null, undefined, initial.creation, initial.provisionId, scoped);
+    for (const e of entries)
+      for (const [i, p] of e.parts.entries())
+        await inspectAttempts(e.id, i, initial.topicId, p.wire, p.delivery, initial.provisionId, scoped);
+  }
   async function drain(): Promise<number> {
     let total = 0;
     const initial = state.read();
-    checkPin(initial.topicId);
-    await collectLateCopies(null, 0, null, undefined, initial.creation, initial.provisionId);
-    for (const e of initial.entries)
-      for (const [i, p] of e.parts.entries())
-        await collectLateCopies(e.id, i, initial.topicId, p.wire, p.delivery, initial.provisionId);
+    await reconcileAttempts(initial);
     const outstanding = initial.entries.filter(e => e.parts.some(p => !p.delivery.ack));
     if (!outstanding.length) {
       if (initial.topicId) await options.onTopic?.(initial.topicId);
@@ -180,6 +200,51 @@ export function createAudit(options: {
     return total;
   }
   return {
+    reconcileEvidence: runId => exclusive(state.key, () => reconcileAttempts(state.read(), runId)),
+    evidence(runId) {
+      const saved = state.read(),
+        rows: AuditAttempt[] = [];
+      const add = (phase: string, chunk: number | null, d: Delivery) => {
+        if (!d.attempts.length) {
+          rows.push({
+            phase,
+            chunk,
+            transactionId: null,
+            status: "queued",
+            topicId: saved.topicId,
+            sequence: null,
+            link: null,
+            topicLink: saved.topicId ? "https://hashscan.io/testnet/topic/" + saved.topicId : null,
+            messageLink: null,
+          });
+        }
+        for (const a of d.attempts) {
+          const [payer, time] = a.id.split("@"),
+            topicId = a.ack?.topicId ?? (chunk === null ? null : saved.topicId);
+          rows.push({
+            phase,
+            chunk,
+            transactionId: a.id,
+            status: a.ack ? "success" : a.failure ? "failed" : "unconfirmed",
+            topicId,
+            sequence: a.ack?.sequence ?? null,
+            topicLink: topicId ? "https://hashscan.io/testnet/topic/" + topicId : null,
+            messageLink: a.ack?.sequence ? MIRROR + "/topics/" + topicId + "/messages/" + a.ack.sequence : null,
+            link: "https://hashscan.io/testnet/transaction/" + payer + "-" + time.replace(".", "-"),
+          });
+        }
+      };
+      if (saved.creation.attempts.length) add("topic", null, saved.creation);
+      for (const e of saved.entries.filter(e => e.id.startsWith(runId + "/"))) {
+        if (
+          digest(e.body) !== e.record.sha256 ||
+          evidenceJson(encodeRecord(e.id, e.record)) !== evidenceJson(e.parts.map(p => p.wire))
+        )
+          throw Error("The stored HCS evidence does not contain its original physical chunks.");
+        e.parts.forEach((p, i) => add(e.id, i + 1, p.delivery));
+      }
+      return rows;
+    },
     flush: () => exclusive(state.key, drain),
     write: (record, evidence, id = randomUUID()) =>
       exclusive(state.key, async () => {

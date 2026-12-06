@@ -406,6 +406,17 @@ checks and review are in [the report](ai/report.md) and
 
 Borrow, confirm HCS evidence, transfer the real inflow and repay while preserving unpaid payroll. Print every confirmed link and status, resume without duplicate financial effects, and keep pending audit evidence blocking further action. Retain the original funded ATS incompatibility fallback only on actual evidence, never a missing credential or an unfunded local failure. Commit green code and put real links in the report only after execution.
 
+Implemented guarded entry: `tools\bin\yarn.cmd workspace @sh/nextjs slice --broadcast`,
+with command-scoped GO and the completed preparation lease. The shared directory
+checks Beta's raw ENS and fresh Hedera identities; actual policy and lender
+acceptance precede money. A fixed run clock, canonical original receipts,
+physical HCS attempts and historical repayment balances survive replay. Missing
+proof keeps the CLI fence; completed replay reconciles existing HCS IDs without
+another submission. Independent review approved the final source hashes. Root
+passed 302 web tests, 53 ENS tests, 142 contract tests with the existing
+Hedera-only skip, types, strict lint, bytecode pins and the production build.
+Funded execution is next; these checks do not claim a real loan or HCS message.
+
 ## Task 9a: Parent and beta's name, before 8b
 
 Implemented guarded entry: `tools\bin\yarn.cmd workspace @sh/nextjs register:directory --parent overnight.eth --broadcast`, with command-scoped `OVERNIGHT_TESTNET_GO=yes`. The supported CLI verifies completed preparation under the canonical lease, then calls the ENS implementation in the same process. It checkpoints fee funding and both child calls, verifies historical raw records and current membership, and publishes the parent only after proof. Success and handled interruption report each phase, hash, current status and Sepolia link. Funded 8a has passed. Actual 9a has now registered overnight.eth and beta.overnight.eth with eight canonical successful receipts. Independent generic discovery returned the actual Beta account, numeric ID, market, terms and selected notice with no rejections. Every link and the observed RPC head-lag limitation are in the report. Task 8b follows.

@@ -80,6 +80,7 @@ async function fixture() {
     store.accounts.push({ role, address: privateKeyToAccount(key).address, key, accountId: null });
   }
   const address = (role: Role) => store.accounts.find(a => a.role === role)!.address;
+  store.parent = "lenders.eth";
   store.market = { address: marketAddress, contractId: "0.0.101" };
   store.feed = { address: feed, contractId: "0.0.14" };
   const commands: Command[] = [];
@@ -442,6 +443,294 @@ async function fixture() {
   };
 }
 
+test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay through the ordinary market exactly once", async () => {
+  const { executeSlice } = await import("./slice");
+  const { createScenarioState } = await import("./run-state");
+  const { createAudit } = await import("./audit");
+  const { fakeHcs } = await import("./fakeAudit");
+  const { encodeFunctionData } = await import("viem");
+  const f = await fixture(),
+    state = createScenarioState(),
+    hcs = fakeHcs(),
+    audit = createAudit({ transport: hcs.port, fetcher: hcs.fetcher, initialTopic: "0.0.77" });
+  f.ctx.store.parent = "lenders.eth";
+  const beta = f.address("beta"),
+    agent = f.address("agent");
+  const offer = {
+    ...f.offer,
+    name: "beta.lenders.eth",
+    resolvedLender: beta,
+    chain: { ...f.offer.chain!, lender: beta },
+    records: { ...f.offer.records!, lender: beta, rateBps: 485n, callFloorBps: 9900n },
+  };
+  const original = f.ledger.read,
+    send = f.ledger.send;
+  let maturity = 0n,
+    funds = 10_100n,
+    latest = 100n;
+  const nativeAgent = { balance: 100n };
+  const checkpoints = new Map<
+    bigint,
+    { maturity: bigint; funds: bigint; free: bigint; held: bigint; outstanding: bigint; state: number }
+  >();
+  const snap = () => ({
+    maturity,
+    funds,
+    free: 11n - [...f.holds.values()].reduce((n, h) => n + h.amount, 0n),
+    held: [...f.holds.values()].reduce((n, h) => n + h.amount, 0n),
+    outstanding: [...f.loans.values()].reduce((n, l) => n + (l.state === 1 ? l.principal : 0n), 0n),
+    state: f.loans.get(1n)?.state ?? 0,
+  });
+  f.ledger.block = async () => ({ number: latest, timestamp: 1000n + latest - 100n });
+  f.ledger.read = async (to, abi, name, args = [], block) => {
+    const row = (block === undefined ? undefined : checkpoints.get(block)) ?? snap();
+    if (name === "maturityTimestamp") return row.maturity;
+    if (name === "discountRateBps") return DEMO.discountRateBps;
+    if (name === "pinnedUpdatedAt") return 0n;
+    if (name === "getHeldAmountForByPartition") return row.held;
+    if (name === "balanceOf" && to === bill) return row.free;
+    if (name === "balanceOf" && to === cash && args[0] === agent) return row.funds;
+    if (name === "outstandingPrincipal") return row.outstanding;
+    if (name === "getLoan" && block !== undefined && row.state) return { ...f.loans.get(1n), state: row.state };
+    return original(to, abi, name, args, block);
+  };
+  f.ledger.send = async (cmd, checkpoint) => {
+    try {
+      return await send(cmd, checkpoint);
+    } finally {
+      if (cmd.kind === "fund") nativeAgent.balance += cmd.value;
+      if (cmd.kind === "call") {
+        if (cmd.functionName === "setMaturityTimestamp") maturity = BigInt(String(cmd.args[0]));
+        if (cmd.functionName === "fillRequest") funds += DEMO.payroll;
+        if (cmd.functionName === "transfer") funds += BigInt(String(cmd.args[1]));
+        if (cmd.functionName === "repay") {
+          funds -= DEMO.payroll + 10n;
+          f.holds.get(1n)!.amount = 0n;
+        }
+      }
+      checkpoints.set(++latest, snap());
+    }
+  };
+  const proof = async (h: Hex) => {
+    await f.ledger.receipt(h);
+    const i = Number(BigInt(h)),
+      cmd = f.commands[i - 1];
+    assert(cmd.kind !== "deploy");
+    return {
+      hash: h,
+      from: cmd.signer === "operator" ? f.ctx.operator.account.address : f.address(cmd.signer),
+      to: cmd.to,
+      data:
+        cmd.kind === "call"
+          ? encodeFunctionData({ abi: cmd.abi, functionName: cmd.functionName, args: cmd.args })
+          : ("0x" as const),
+      value: cmd.kind === "fund" ? cmd.value : 0n,
+      status: "success" as const,
+      block: 100n + BigInt(i),
+      blockHash: hash(100 + i),
+    };
+  };
+  let conflicted = false,
+    headChecks = 0;
+  const network = {
+    proof,
+    canonical: async (n: bigint, h: Hex) => {
+      headChecks++;
+      return !conflicted && h === hash(Number(n));
+    },
+    cost: async (cmd: Command) =>
+      cmd.kind === "fund"
+        ? cmd.value + 2n
+        : cmd.kind === "call" && cmd.signer === "agent" && cmd.functionName === "approve"
+          ? 150n
+          : 2n,
+    balance: async (who: Address) => (who === agent ? nativeAgent.balance : 10n ** 18n),
+  };
+  const deps = {
+    state,
+    offers: async () => ({ offers: [offer], rejected: [], notices: { [offer.name]: "Steady." } }),
+    audit,
+    plan: (actor: Actor) => state.plan(actor),
+  };
+  let evidence: import("./slice").SliceEvidence | undefined;
+  const run = () =>
+    executeSlice(f.ctx, {
+      deps,
+      network,
+      report: e => {
+        evidence = e;
+      },
+    });
+  f.ctx.store.transactions["lost-run/feed-anchor"] = [{ hash: hash(99), state: "success" }];
+  await assert.rejects(run(), /original slice intent/i);
+  assert.equal(f.names().length, 0);
+  delete f.ctx.store.transactions["lost-run/feed-anchor"];
+  await assert.rejects(run(), /prepared balance/i);
+  assert.equal(f.names().length, 0);
+  funds = 10_000n;
+  hcs.lose();
+  await assert.rejects(run());
+  const first = f.names().slice();
+  assert.deepEqual(first, ["setMaturityTimestamp"]);
+  const lostMessage = evidence?.hcs.find(r => r.status === "unconfirmed" && r.chunk === 1);
+  assert(lostMessage?.transactionId);
+  hcs.hide(true);
+  hcs.advance();
+  f.hide("fillRequest");
+  await assert.rejects(run());
+  const afterFill = f.names().slice();
+  assert.equal(afterFill.filter(n => n === "fillRequest").length, 1);
+  await assert.rejects(run());
+  assert.deepEqual(f.names(), afterFill);
+  f.reveal();
+  const inspect = audit.evidence,
+    previousReport = evidence;
+  audit.evidence = id => {
+    if (state.read().jobs[id + "/slice-open"]?.done) throw Error("private projection fixture detail");
+    return inspect(id);
+  };
+  await assert.rejects(run(), { message: "The slice could not verify its physical HCS evidence." });
+  assert(evidence && evidence !== previousReport, "The incomplete run must publish its own evidence.");
+  assert.equal(evidence.hcsError, "The slice could not verify its physical HCS evidence.");
+  assert.deepEqual(evidence.hcs, []);
+  assert.deepEqual(
+    evidence.financial.map(({ hash, status, link }) => [hash, status, link]),
+    afterFill.map((_, i) => [hash(i + 1), "success", "https://hashscan.io/testnet/transaction/" + hash(i + 1)]),
+  );
+  assert(!JSON.stringify(evidence).includes("private projection fixture detail"));
+  assert.deepEqual(f.names(), afterFill);
+  assert.equal(f.ctx.store.slice!.terminal, null);
+  assert.equal(state.read().scenario!.done, false);
+  audit.evidence = inspect;
+  f.hide("transfer");
+  await assert.rejects(run());
+  assert.equal(f.names().filter(n => n === "transfer").length, 1);
+  await assert.rejects(run());
+  assert.equal(f.names().filter(n => n === "transfer").length, 1);
+  assert(evidence?.financial.some(r => r.status === "unconfirmed" && r.phase.endsWith("/operator-inflow")));
+  audit.evidence = id => inspect(id).filter(r => !r.phase.includes("/slice-open/outcome/"));
+  await assert.rejects(run(), /HCS evidence/i);
+  assert.equal(f.names().includes("repay"), false);
+  audit.evidence = inspect;
+  f.reveal();
+  f.hide("repay");
+  await assert.rejects(run());
+  const afterRepay = f.names().slice();
+  assert.equal(afterRepay.filter(n => n === "repay").length, 1);
+  await assert.rejects(run());
+  assert.deepEqual(f.names(), afterRepay);
+  f.reveal();
+  network.proof = async h => {
+    if (h === hash(2)) throw Error("The historical hold proof is not indexed.");
+    return proof(h);
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(run(), /financial evidence/i);
+    assert(evidence?.financial.some(r => r.hash === hash(2) && r.status === "unconfirmed"));
+    assert.deepEqual(f.names(), afterRepay);
+    assert.equal(f.ctx.store.slice!.terminal, null);
+    assert.equal(state.read().scenario!.cli, true);
+    assert.equal(state.read().scenario!.done, false);
+    assert.throws(() => state.start("trap", 2000n, true), /finish the existing slice/i);
+  }
+  let repaymentChecked = false;
+  network.proof = async h => {
+    if (h === hash(afterRepay.length)) repaymentChecked = true;
+    return proof(h);
+  };
+  audit.evidence = id => {
+    if (repaymentChecked) throw Error("private final projection fixture detail");
+    return inspect(id);
+  };
+  await assert.rejects(run(), { message: "The slice could not verify its physical HCS evidence." });
+  assert.deepEqual(evidence?.hcs, []);
+  assert.equal(evidence?.financial.length, afterRepay.length);
+  assert(evidence?.financial.every(r => r.status === "success"));
+  assert.equal(f.ctx.store.slice!.terminal, null);
+  assert.equal(state.read().scenario!.done, false);
+  assert.deepEqual(f.names(), afterRepay);
+  network.proof = proof;
+  audit.evidence = id => {
+    assert.equal(state.read().scenario!.done, false, "First completion still needs its physical HCS proof.");
+    return inspect(id);
+  };
+  const result = await run(),
+    sent = f.names().slice(),
+    audited = hcs.rows.length;
+  audit.evidence = inspect;
+  assert.deepEqual(sent, afterRepay);
+  assert.deepEqual(sent, [
+    "setMaturityTimestamp",
+    "createHoldByPartition",
+    "requestLoan",
+    "approve",
+    "fillRequest",
+    "transfer",
+    "fund",
+    "approve",
+    "repay",
+  ]);
+  assert.equal(result.terminal.unpaidPayroll, "950000");
+  assert.equal(result.terminal.freeBills, "11");
+  assert.equal(result.terminal.heldBills, "0");
+  assert.equal(result.terminal.outstandingPrincipal, "0");
+  assert.equal(result.terminal.principal, "950000");
+  assert.equal(result.terminal.lenderName, offer.name);
+  assert.equal(result.terminal.rateBps, "485");
+  assert.equal(result.terminal.floorBps, "9900");
+  assert.equal(result.financial.length, sent.length);
+  assert.deepEqual(
+    result.hcs.filter(r => r.status !== "success"),
+    [lostMessage],
+  );
+  assert(state.read().scenario!.done);
+  const deficit = f.commands.filter(c => c.kind === "fund");
+  assert.deepEqual(deficit, [{ kind: "fund", signer: "operator", to: agent, value: 50n }]);
+  funds = 0n;
+  maturity = 1n;
+  latest += 10n;
+  f.holds.get(1n)!.amount = 2n;
+  const saved = f.ctx.store.slice!.terminal!;
+  f.ctx.store.slice!.terminal = Object.fromEntries(Object.entries(saved).reverse()) as typeof saved;
+  hcs.hide(false);
+  hcs.port.newId = () => assert.fail("Completed replay allocated another native HCS transaction ID.");
+  hcs.port.send = async () => assert.fail("Completed replay sent another HCS message.");
+  const replay = await run();
+  assert.deepEqual(replay.terminal, result.terminal);
+  assert.deepEqual(
+    replay.hcs.filter(r => r.transactionId !== lostMessage.transactionId),
+    result.hcs.filter(r => r.transactionId !== lostMessage.transactionId),
+  );
+  const recoveredMessage = replay.hcs.find(r => r.transactionId === lostMessage.transactionId);
+  assert.equal(recoveredMessage?.status, "success");
+  assert.equal(recoveredMessage?.sequence, 1);
+  assert.equal(recoveredMessage?.topicLink, "https://hashscan.io/testnet/topic/0.0.77");
+  assert.equal(recoveredMessage?.messageLink, "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.77/messages/1");
+  assert.deepEqual(f.names(), sent);
+  assert.equal(hcs.rows.length, audited);
+  const originalReceipt = f.receipts.get(hash(2))!;
+  f.receipts.delete(hash(2));
+  await assert.rejects(run(), /financial evidence/i);
+  assert(evidence?.financial.some(r => r.hash === hash(2) && r.status === "unconfirmed"));
+  assert.deepEqual(f.ctx.store.slice!.terminal, saved);
+  assert.equal(state.read().scenario!.done, true);
+  f.receipts.set(hash(2), originalReceipt);
+  const earlier = Object.keys(f.ctx.store.transactions).find(k => k.endsWith("/request"))!;
+  const history = f.ctx.store.transactions[earlier];
+  delete f.ctx.store.transactions[earlier];
+  await assert.rejects(run(), /financial evidence/i);
+  f.ctx.store.transactions[earlier] = history;
+  const originalEvidence = audit.evidence;
+  audit.evidence = () => [];
+  await assert.rejects(run(), /HCS evidence/i);
+  assert.deepEqual(f.names(), sent);
+  audit.evidence = originalEvidence;
+  conflicted = true;
+  await assert.rejects(run(), /canonical|checkpoint/i);
+  assert(headChecks > 1);
+  assert.deepEqual(f.names(), sent);
+});
+
 test("borrow sends hold, request, bounded approval, fill in order and observes one chain block", async () => {
   const f = await fixture();
   const result = await f.market.execute("agent", { type: "borrow", quote: f.quote });
@@ -799,6 +1088,32 @@ test("a signer uses its own named terms, enforces the requested floor and return
   }
 });
 
+test("the lender refuses its own first label under a different parent for immediate and guardian fills", async () => {
+  const { createMarket } = await import("./market");
+  for (const guardian of [false, true]) {
+    const f = await fixture(),
+      market = createMarket(f.ctx),
+      wrong = { ...f.offer, name: "alpha.someone-else.eth" };
+    const result = guardian
+      ? await (async () => {
+          await market.execute(
+            "agent",
+            { type: "request-approval", proposed: "borrow", loanId: null, quote: f.quote },
+            "wrong-parent",
+            { offers: [f.offer] },
+          );
+          await market.approveRequest(1n);
+          return market.resumeRequest(1n, async (_p, accept) => {
+            accept([wrong]);
+          });
+        })()
+      : await market.execute("agent", { type: "borrow", quote: f.quote }, "wrong-parent", { offers: [wrong] });
+    assert.equal(result.lenderDecision?.reason, "terms-unavailable");
+    assert.equal(f.holds.get(1n)?.amount, 0n);
+    assert.equal(f.loans.size, 0);
+  }
+});
+
 test("a guardian refusal survives a lost cancellation receipt and returns all held bills once", async () => {
   const { createMarket } = await import("./market");
   const f = await fixture(),
@@ -964,6 +1279,20 @@ test("the signing hook durably saves exactly the hash of the returned bytes befo
   assert.equal(await tracked.signTransaction({ to: zeroAddress, value: 1n }), "0x123456");
   order.push("returned");
   assert.deepEqual(order, ["saved", "returned"]);
+  assert.equal(signatures, 1);
+  const guarded = checkpointSigner(
+    fake,
+    () => assert.fail("Underfunded transaction was checkpointed"),
+    async (address, required) => {
+      assert.equal(address, original.address);
+      assert.equal(required, 43n);
+      throw Error("Insufficient confirmed HBAR.");
+    },
+  );
+  await assert.rejects(
+    guarded.signTransaction({ to: zeroAddress, type: "legacy", value: 1n, gas: 7n, gasPrice: 6n }),
+    /Insufficient confirmed HBAR/,
+  );
   assert.equal(signatures, 1);
   await assert.rejects(
     checkpointSigner(fake, () => {
@@ -1368,6 +1697,7 @@ for (const fault of ["before hold signature", "reverted fill"] as const)
       };
     x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Genuine." }, rejected: [] });
     x.deps.lenderAddress = f.address;
+    x.deps.lenderName = l => l + ".lenders.eth";
     x.deps.market = createMarket(f.ctx);
     x.deps.plan = () => cashPlan(1000n);
     const logical = x.state.read().scenario!.id + "/slice-open";
@@ -1386,7 +1716,8 @@ for (const fault of ["before hold signature", "reverted fill"] as const)
     await assert.rejects(runSlice(x.deps));
     assert.equal(f.market.operationStatus("agent", logical), "active");
     f.reveal();
-    const r = await tick("agent", x.deps, logical, { type: "borrow", lender: beta });
+    await assert.rejects(tick("agent", x.deps, logical, { type: "borrow", lender: beta }), /scenario requirement/);
+    const r = await tick("agent", x.deps, logical, { type: "borrow", lender: beta, lenderName: offer.name });
     assert.equal(r.status, "cancelled");
     assert.equal(r.decision.action.type, "wait");
     assert.equal(r.decision.reason, "operation-cancelled");
@@ -1588,6 +1919,7 @@ test("a pre-signing network guard failure stays auditable and a resumed phase re
   };
   x.deps.offers = async () => ({ offers: [offer], notices: { [offer.name]: "Current." }, rejected: [] });
   x.deps.lenderAddress = f.address;
+  x.deps.lenderName = l => l + ".lenders.eth";
   x.deps.market = createMarket(f.ctx);
   x.deps.plan = () => cashPlan(1000n);
   x.deps.transferInflow = async () => {

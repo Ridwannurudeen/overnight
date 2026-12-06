@@ -1,4 +1,4 @@
-import { BaseError, BlockNotFoundError, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hexToBytes, isAddressEqual } from "viem";
+import { BaseError, BlockNotFoundError, HttpRequestError, InvalidInputRpcError, RpcRequestError, TimeoutError, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hexToBytes, isAddressEqual } from "viem";
 import { namehash } from "viem/ens";
 import { factoryAbi, registryAbi } from "./abis.js";
 import { deployment, factoryDeploymentBlock } from "./deployment.js";
@@ -12,23 +12,42 @@ export interface DiscoveryResult {
   rejected: { name: string; reason: string }[];
 }
 
+function discoveryErrorKind(error: unknown) {
+  if (!(error instanceof BaseError)) return "snapshot";
+  const request = error.walk(cause => cause instanceof RpcRequestError || cause instanceof HttpRequestError || cause instanceof TimeoutError);
+  if (request instanceof HttpRequestError || request instanceof TimeoutError ||
+      (request instanceof RpcRequestError && request.status !== undefined && (request.status < 200 || request.status >= 300))) return "provider";
+  if (error.walk(cause => cause instanceof BlockNotFoundError ||
+      (cause instanceof InvalidInputRpcError && cause.code === -32000 && cause.details.trim().toLowerCase() === "header not found"))) return "missing-header";
+  if (request instanceof RpcRequestError) {
+    const revert = request.code === 3 || ([-32000, -32603].includes(request.code) &&
+      /^execution reverted(?:$|:)/i.test(request.details) && typeof request.data === "string" && /^0x[0-9a-f]*$/i.test(request.data));
+    if (!revert) return "provider";
+  }
+  return "snapshot";
+}
+
 export async function discoverLenders(parentInput: string, options: { rpcUrl?: string } = {}): Promise<DiscoveryResult> {
   const parent = normalizedName(parentInput);
   const client = reader(options.rpcUrl);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const head = await client.getBlock({ blockTag: "latest" });
-    const scan = await discoverAtBlock(client, parent, head.number).then(
-      result => ({ result }),
-      (error: unknown) => ({ error }),
-    );
     try {
-      if ((await client.getBlock({ blockNumber: head.number })).hash !== head.hash) continue;
+      const head = await client.getBlock({ blockTag: "latest" });
+      if (typeof head.number !== "bigint" || head.number < 0n || !/^0x[\da-f]{64}$/i.test(head.hash ?? "")) continue;
+      const scan = await discoverAtBlock(client, parent, head.number).then(
+        result => ({ result }),
+        (error: unknown) => {
+          if (discoveryErrorKind(error) !== "snapshot") throw error;
+          return { error };
+        },
+      );
+      const canonical = await client.getBlock({ blockNumber: head.number });
+      if (canonical.number !== head.number || canonical.hash !== head.hash) continue;
+      if ("error" in scan) throw scan.error;
+      return scan.result;
     } catch (error) {
-      if (error instanceof BlockNotFoundError) continue;
-      throw error;
+      if (discoveryErrorKind(error) !== "missing-header") throw error;
     }
-    if ("error" in scan) throw scan.error;
-    return scan.result;
   }
   throw new Error("Discovery snapshot changed in three consecutive attempts");
 }
@@ -81,6 +100,7 @@ export async function discoverAtBlock(client: Reader, parent: string, blockNumbe
       }));
       result.lenders.push({ name, account, resolver, ...parseRecords(texts, nativeAddress, contractAddress) });
     } catch (error) {
+      if (discoveryErrorKind(error) !== "snapshot") throw error;
       result.rejected.push({ name, reason: error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error) });
     }
   }

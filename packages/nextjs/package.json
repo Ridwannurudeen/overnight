@@ -11,6 +11,7 @@
     "lint": "next lint",
     "prepare:overnight": "node --import tsx scripts/prepare.ts",
     "register:directory": "node --import tsx scripts/register-directory.ts",
+    "slice": "node --import tsx scripts/slice.ts",
     "serve": "next start",
     "start": "next dev",
     "test": "node --import tsx --test \"services/overnight/**/*.test.ts\""

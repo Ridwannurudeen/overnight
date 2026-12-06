@@ -380,6 +380,16 @@ test("an authenticated writer resumes a later CLI journal and keeps one context 
     unlinkSync(NOTICE_FILE);
     writePrivateFile(AUDIT_FILE, cleanAudit);
   }
+  const pending = createScenarioState(RUN_FILE);
+  pending.update(s => {
+    s.scenario!.cli = true;
+  });
+  const protectedRun = readPrivateFile(RUN_FILE);
+  await expectHandoffRefusal(/CLI scenario/);
+  assert.equal(readPrivateFile(RUN_FILE), protectedRun);
+  pending.update(s => {
+    delete s.scenario!.cli;
+  });
   await web("web-first");
   const file = join(dir, ".overnight.json");
   execFileSync(

@@ -1174,3 +1174,67 @@ reads; it does not promise every future RPC backend will behave consistently.
 No private configuration or checkpoint was manually opened. The next stage is
 the real ENS-discovered thin slice and HCS evidence. No borrowing, hosted demo,
 public GitHub push or ETHGlobal submission has occurred yet.
+
+## Task 8b code: shared ENS thin slice and canonical evidence
+
+Implemented `scripts/slice.ts`, exposed as
+`tools\bin\yarn.cmd workspace @sh/nextjs slice --broadcast`. It requires the
+ambient command-scoped go before configuration and holds the completed
+preparation's canonical lease. The normal policy/coordinator chooses the actual
+Beta offer from the same exported directory used by public state. It does not
+construct a demo loan from local terms. Raw name, EVM address, numeric account,
+market and fresh Mirror identity are checked before assessment/effects, and
+the signing lender uses its own exact name's terms. The compiler-source import
+guard covers named and namespace reads throughout production TypeScript.
+
+The runner binds one run/feed clock, verifies original transaction intents and
+canonical historical blocks, funds only measured gas shortfalls, transfers the
+real operator inflow, and verifies repayment while retaining unpaid payroll and
+the cash buffer. Historical principal remains part of a repaid loan; zero
+outstanding principal, released holds and free bills prove settlement. Active
+address-only journals fail before effects and direct reconciliation to the
+compatible revision. Completed historical decisions remain readable.
+
+Every financial attempt and physical HCS ID has a public link and an observed
+status. A strict HCS projection failure retains financial rows with a fixed
+safe diagnostic. Full financial and HCS verification happens under the final
+scenario lock before terminal/done can release the CLI fence. Replays reconcile
+late original HCS acknowledgements independently of their replacements using
+existing IDs only, without draining another run or creating a new submission.
+
+The [independent cold review](reviews/task8b-cold-review.md) approved all 25 final
+source hashes. Manifest SHA-256:
+`97c2255449a511b5e9b530e7d1139ef1344c07b3dff376d88f3ac2ae2b46015d`.
+Root verified those raw bytes again after the full serial gates:
+
+| Check | Result |
+| --- | --- |
+| Next types and Next lint | Pass |
+| Explicit ESLint on all 21 changed web TypeScript files, zero warnings | Pass |
+| Full web suite, file concurrency 1 | 302 passed, 0 failed/skipped/cancelled; 187456.5087 ms |
+| ENS types and full suite | 53 passed, 0 failed/skipped/cancelled; 133138.0147 ms |
+| Deployed ENSv2 resolver fork | Block 12279046, 27 scenarios; 62 local transactions, 13966139 gas; Anvil 14184 stopped |
+| Isolated Forge build/test, Solidity 0.8.35 | 142 passed, 0 failed, 1 existing Hedera-only skip |
+| Feed and market artifacts | Compiler 0.8.35+commit.47b9dedd and both approved creation hashes match |
+| Production build with ignore-build-errors explicitly false | Pass |
+
+The earlier root web run was interrupted by a machine reboot and had no final
+test totals; it is not counted as a pass. The first final strict lint check
+found six formatting warnings in three tests. Formatting preserved their syntax
+trees, and the independent reviewer matched the final bytes against its own
+expected Prettier output before root reran all web gates successfully.
+
+The first ENS run passed 25 unit cases but failed fork setup at the older pinned
+block12278342 with “historical state ... is not available.” Direct checks then
+confirmed the ENS marker and code/balance/nonce reads at both that old block and
+recent block12279046. This establishes an intermittent provider failure, not
+permanent pruning. The unchanged full suite passed on the verified recent
+snapshot; the 300-second deadline, diagnostics and coverage were preserved.
+All fork hashes are local test evidence, not public Sepolia transactions.
+
+The review exposed completion ordering and late HCS reporting gaps absent from
+the original task wording. Boundary regressions reproduced them before fixes.
+No actual private configuration or journal was manually opened, no key was
+printed, and no new starter setup ran. Funded Task 8b is still pending at this
+code checkpoint. There is no claim of a live borrow, repayment or HCS delivery
+from these injected tests, and no hosted demo/public push/submission yet.

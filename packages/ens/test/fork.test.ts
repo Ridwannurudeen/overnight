@@ -422,6 +422,24 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       assert.deepEqual(result.rejected.map(lender => lender.name), [a.name]);
     }));
 
+  await scenario("a missing header during a lender read retries the whole snapshot", async () => {
+    let reads = 0, heads = 0;
+    await withRpcFixture((req, reply) => {
+      if (req.method === "eth_getBlockByNumber" && req.params[0] === "latest") heads++;
+      const call = req.params?.[0];
+      if (req.method !== "eth_call" || typeof call !== "object" || !isAddressEqual(call.to, deployment.universalResolver)
+          || !call.data.includes(dnsName(b.name).slice(2)) || ++reads !== 1) return;
+      delete reply.result;
+      reply.error = { code: -32000, message: "header not found", data: "0x" };
+    }, async () => {
+      const result = await discoverLenders(parent, options);
+      assert.deepEqual(result.lenders.map(lender => lender.name), [a.name, b.name]);
+      assert.deepEqual(result.rejected, []);
+    });
+    assert.equal(heads, 2);
+    assert.equal(reads, 2);
+  });
+
   for (const mismatches of [1, 3]) {
     await scenario(`discovery rechecks the block hash after every scan (${mismatches} changed hashes)`, async () => {
       let heads = 0;

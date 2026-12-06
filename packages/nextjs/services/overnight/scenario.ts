@@ -7,14 +7,17 @@ import { type RunState, type ScenarioKind, type ScenarioRequirement } from "./ru
 import type { Address } from "viem";
 
 export { createScenarioState, readScenarioPlan, type RunState, type ScenarioKind } from "./run-state";
-export interface ScenarioDeps extends RunDeps {
+export interface SliceDeps extends RunDeps {
   state: RunState;
   lenderAddress(lender: Lender): Address;
-  waitUntil(at: bigint): Promise<void>;
+  lenderName(lender: Lender): string;
   transferInflow(actor: Actor, amount: bigint, id: string): Promise<string>;
+}
+export interface ScenarioDeps extends SliceDeps {
+  waitUntil(at: bigint): Promise<void>;
   setApprovalAbove(actor: Actor, amount: bigint, id: string): Promise<string>;
 }
-function current(d: ScenarioDeps, kind?: ScenarioKind) {
+function current(d: SliceDeps, kind?: ScenarioKind) {
   const row = d.state.read().scenario;
   if (!row || (kind && row.kind !== kind)) throw Error("The requested scenario is not prepared.");
   return row;
@@ -24,11 +27,11 @@ export async function payScenarioBill(d: ScenarioDeps, actor: Actor, billId: str
   if (!row) throw Error("Unknown scenario payable.");
   return scenarioStep(d, actor, "pay-" + billId, { kind: "pay", amount: row.amount, billId });
 }
-export async function receiveScenarioInflow(d: ScenarioDeps, actor: Actor) {
+export async function receiveScenarioInflow(d: SliceDeps, actor: Actor) {
   const row = current(d).actors[actor].inflow;
   return scenarioStep(d, actor, "operator-inflow", { kind: "inflow", amount: row.amount });
 }
-function scenarioTick(actor: Actor, d: ScenarioDeps, phase: string, requirement: ScenarioRequirement) {
+function scenarioTick(actor: Actor, d: SliceDeps, phase: string, requirement: ScenarioRequirement) {
   const { jobs, requests } = d.state.read();
   if (jobs[phase] && evidenceJson(jobs[phase].requirement) !== evidenceJson(requirement)) {
     throw Error("This scenario phase is bound to its original requirement and notice.");
@@ -54,25 +57,32 @@ function scenarioTick(actor: Actor, d: ScenarioDeps, phase: string, requirement:
 }
 const chooseLender = (
   name: Lender,
-  d: ScenarioDeps,
+  d: SliceDeps,
   actor: Actor,
   job: string,
   type: "borrow" | "request-approval" = "borrow",
   trap?: ScenarioRequirement["trap"],
 ) =>
-  scenarioTick(actor, d, job, { type, lender: d.lenderAddress(name), ...(trap ? { trap } : {}) }).then(r => {
+  scenarioTick(actor, d, job, {
+    type,
+    lender: d.lenderAddress(name),
+    lenderName: d.lenderName(name),
+    ...(trap ? { trap } : {}),
+  }).then(r => {
     if (
       r.status !== (type === "request-approval" ? "pending-approval" : "completed") ||
       !("quote" in r.decision.action) ||
+      r.decision.action.quote.name !== d.lenderName(name) ||
       r.decision.action.quote.lender.toLowerCase() !== d.lenderAddress(name).toLowerCase()
     )
       throw Error("Scenario expected a verified " + name + " loan; the decision was " + r.decision.reason + ".");
     return r;
   });
-async function finish(d: ScenarioDeps) {
+async function finish(d: SliceDeps, verify?: () => Promise<void>) {
   await exclusive(d.state.key, async () => {
     current(d);
     await d.audit.flush();
+    await verify?.();
     d.state.update(s => {
       s.scenario!.done = true;
     });
@@ -84,6 +94,7 @@ export async function runTrap(d: ScenarioDeps, level: NoticeLevel) {
     effective = start + DEMO.marginCallLeadSeconds;
   const trap = {
     lender: d.lenderAddress("alpha"),
+    name: d.lenderName("alpha"),
     notice: alphaNotice(start, level),
     threshold: String(DEMO.marginThresholdBps),
     at: String(effective),
@@ -154,12 +165,13 @@ export async function runGuardian(d: ScenarioDeps) {
   await finish(d);
   return { first, replacement, settlement, repaid };
 }
-export async function runSlice(d: ScenarioDeps) {
+export async function runSlice(d: SliceDeps, verify?: (loanId: bigint, hashes: readonly string[]) => Promise<void>) {
   const run = current(d, "slice");
   const opened = await chooseLender("beta", d, "agent", run.id + "/slice-open");
   await receiveScenarioInflow(d, "agent");
   const repaid = await scenarioTick("agent", d, run.id + "/slice-repay", { type: "repay" });
-  if (repaid.decision.action.type !== "repay") throw Error("The thin-slice loan is not eligible for repayment.");
-  await finish(d);
+  const action = repaid.decision.action;
+  if (action.type !== "repay") throw Error("The thin-slice loan is not eligible for repayment.");
+  await finish(d, verify && (() => verify(action.loanId, repaid.transactionIds)));
   return { opened, repaid };
 }

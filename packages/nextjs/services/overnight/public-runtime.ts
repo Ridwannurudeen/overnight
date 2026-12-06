@@ -1,39 +1,49 @@
+import { discoverLenders } from "../../../ens/src/index";
 import { readAuditTopic } from "./audit";
-import { readAuditMessages } from "./audit-wire";
+import { MIRROR, mirrorJson, readAuditMessages } from "./audit-wire";
 import { ApiError } from "./guard";
-import { NOTICE_FILE, readNoticeAssessments } from "./notices";
+import { NOTICE_FILE, type NoticeCache, readNoticeAssessments } from "./notices";
 import { observePosition, readLedger } from "./observation";
-import { createChainOfferReader, discoverLenders, loadOffers } from "./offers";
+import { type OfferSources, createChainOfferReader, loadOffers } from "./offers";
 import { DEMO } from "./params";
 import { type PublicReads, createDashboard } from "./public";
 import { readScenarioPlan } from "./run-state";
 import { loadMarketDesk, readPublicStore } from "./store";
 import { existsSync } from "node:fs";
 
-const reads: PublicReads = {
-  async directory() {
-    const store = readPublicStore();
-    const missing = [];
-    if (!store?.market) missing.push("The Hedera testnet market is not set up.");
-    if (!store?.parent) missing.push("The ENS lender directory is not configured.");
-    if (!existsSync(".desk.json")) missing.push("The collateral desk is not set up.");
-    if (missing.length || !store?.market || !store.parent)
-      return { offers: [], notices: {}, rejected: [], issues: missing };
-    const desk = loadMarketDesk(),
-      ledger = readLedger();
-    const loaded = await loadOffers(
-      {
-        discover: discoverLenders,
-        chain: createChainOfferReader(store.market.address, desk.token.address),
-        notices: readNoticeAssessments(NOTICE_FILE),
+type DirectoryProviders = Pick<OfferSources, "discover" | "chain"> &
+  Pick<NonNullable<OfferSources["beta"]>, "mirror"> & { now(): Promise<bigint> };
+export async function directory(notices?: NoticeCache, providers?: DirectoryProviders) {
+  const store = readPublicStore();
+  const missing = [];
+  if (!store?.market) missing.push("The Hedera testnet market is not set up.");
+  if (!store?.parent) missing.push("The ENS lender directory is not configured.");
+  if (!existsSync(".desk.json")) missing.push("The collateral desk is not set up.");
+  if (missing.length || !store?.market || !store.parent)
+    return { offers: [], notices: {}, rejected: [], issues: missing };
+  const desk = loadMarketDesk(),
+    account = store.accounts.find(a => a.role === "beta");
+  const loaded = await loadOffers(
+    {
+      discover: providers?.discover ?? discoverLenders,
+      chain: providers?.chain ?? createChainOfferReader(store.market.address, desk.token.address),
+      beta: {
+        address: account?.address,
+        accountId: account?.accountId,
+        mirror: providers?.mirror ?? (address => mirrorJson(MIRROR + "/accounts/" + address, fetch)),
       },
-      store.parent,
-      store.market.address,
-      DEMO.cashDecimals,
-      (await ledger.block()).timestamp,
-    );
-    return { ...loaded, issues: [] };
-  },
+      notices: notices ?? readNoticeAssessments(NOTICE_FILE),
+    },
+    store.parent,
+    store.market.address,
+    DEMO.cashDecimals,
+    providers ? await providers.now() : (await readLedger().block()).timestamp,
+  );
+  return { ...loaded, issues: [] };
+}
+
+const reads: PublicReads = {
+  directory,
   async observe(actor, offers) {
     const source = readPublicStore();
     if (!source?.market || !source.feed || !existsSync(".desk.json"))

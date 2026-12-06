@@ -98,12 +98,26 @@ test("a late creation receipt is retained as an orphan and never changes the cho
   try {
     const f = join(dir, "state.json"),
       audit = createAudit({ transport, file: f, fetcher: x.fetcher });
-    await assert.rejects(audit.write(d.record, d.detail, "event"));
+    await assert.rejects(audit.write(d.record, d.detail, "slice-one/open"));
     x.advance();
     await audit.flush();
+    assert.deepEqual(
+      audit
+        .evidence("slice-one")
+        .filter(r => r.phase === "topic")
+        .map(r => r.topicId),
+      [null, "0.0.2"],
+    );
     hidden = false;
-    await audit.flush();
+    await audit.reconcileEvidence("slice-one");
     const saved = JSON.parse(readPrivateFile(f));
+    assert.deepEqual(
+      audit
+        .evidence("slice-one")
+        .filter(r => r.phase === "topic")
+        .map(r => r.topicId),
+      ["0.0.1", "0.0.2"],
+    );
     assert.equal(saved.topicId, "0.0.2");
     assert.equal(saved.creation.attempts[0].ack.topicId, "0.0.1");
     assert.deepEqual(submitted, ["0.0.2"]);
@@ -112,6 +126,79 @@ test("a late creation receipt is retained as an orphan and never changes the cho
     rmdirSync(dir);
   }
 });
+test("slice evidence lists physical HCS attempts, including an unacknowledged chunk, without its private body", async () => {
+  const x = fakeHcs(),
+    audit = createAudit({ transport: x.port, fetcher: x.fetcher });
+  const a = entry(true);
+  await audit.write(a.record, a.detail, "slice-one/open");
+  x.lose();
+  await assert.rejects(audit.write(a.record, a.detail, "slice-one/repay"));
+  const pending = audit.evidence("slice-one");
+  assert(pending.some(r => r.status === "unconfirmed" && r.transactionId));
+  assert(pending.some(r => r.status === "queued" && !r.transactionId));
+  await audit.flush();
+  const rows = audit.evidence("slice-one");
+  assert.equal(rows.filter(r => r.phase !== "topic").length, x.rows.length);
+  assert.equal(new Set(rows.map(r => r.transactionId)).size, rows.length);
+  assert(rows.every(r => r.status === "success" && r.link && r.topicId === "0.0.77"));
+  assert(
+    rows.filter(r => r.chunk).every(r => r.topicLink?.endsWith("/0.0.77") && r.messageLink?.endsWith("/" + r.sequence)),
+  );
+  assert(!JSON.stringify(rows).includes("full lender input"));
+  assert(!audit.evidence("slice-two").some(r => r.phase !== "topic"));
+});
+
+test("reconciling completed HCS evidence only looks up the chosen run's existing attempts", async () => {
+  const x = fakeHcs(),
+    audit = createAudit({ transport: x.port, initialTopic: "0.0.77" }),
+    a = entry();
+  x.hide(true);
+  for (const id of ["slice-one/open", "slice-two/open"]) {
+    x.lose();
+    await assert.rejects(audit.write(a.record, a.detail, id), /lost/i);
+    x.advance();
+    await audit.flush();
+  }
+  x.down(true);
+  await assert.rejects(audit.write(a.record, a.detail, "slice-two/pending"), /unavailable/i);
+  const missing = audit.evidence("slice-one").find(row => row.status === "unconfirmed"),
+    unrelated = audit.evidence("slice-two"),
+    lookup = x.port.lookup,
+    queried: string[] = [];
+  assert(missing?.transactionId);
+  x.hide(false);
+  x.port.lookup = (...args) => {
+    queried.push(args[0]);
+    return lookup(...args);
+  };
+  x.port.newId = () => assert.fail("Evidence reconciliation allocated a native ID.");
+  x.port.send = async () => assert.fail("Evidence reconciliation submitted a transaction.");
+  await audit.reconcileEvidence("slice-one");
+  assert.deepEqual(queried, [missing.transactionId]);
+  assert.deepEqual(
+    audit.evidence("slice-one").map(row => [row.status, row.sequence]),
+    [
+      ["success", 1],
+      ["success", 2],
+    ],
+  );
+  assert.deepEqual(audit.evidence("slice-two"), unrelated);
+});
+test("a confirmed physical attempt found during reconciliation cannot be sent again", async () => {
+  const x = fakeHcs(),
+    audit = createAudit({ transport: x.port, initialTopic: "0.0.77" }),
+    a = entry();
+  x.lose();
+  await assert.rejects(audit.write(a.record, a.detail, "slice-one/open"), /lost/i);
+  await audit.reconcileEvidence("slice-one");
+  assert.equal(audit.evidence("slice-one")[0].sequence, 1);
+  x.hide(true);
+  x.advance();
+  x.port.newId = () => assert.fail("A known receipt was retried.");
+  await audit.flush();
+  assert.equal(x.rows.length, 1);
+});
+
 test("25 complete logical records survive a multipart page boundary and fixed-origin pagination", async () => {
   const a = entry(),
     b = entry(true),

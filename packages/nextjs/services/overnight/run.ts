@@ -138,12 +138,17 @@ function permitted(actor: Actor, snap: string, expected: ScenarioRequirement | n
     a = decision.action;
   if (
     a.type !== expected.type ||
-    (expected.lender && (!("quote" in a) || a.quote.lender.toLowerCase() !== expected.lender.toLowerCase()))
+    (expected.lender &&
+      (!("quote" in a) ||
+        a.quote.name !== expected.lenderName ||
+        a.quote.lender.toLowerCase() !== expected.lender.toLowerCase()))
   )
     return false;
   if (!expected.trap) return true;
   const t = expected.trap,
-    alpha = decision.inputs.offers.find(o => o.resolvedLender?.toLowerCase() === t.lender.toLowerCase()),
+    alpha = decision.inputs.offers.find(
+      o => o.name === t.name && o.resolvedLender?.toLowerCase() === t.lender.toLowerCase(),
+    ),
     v = alpha?.assessment;
   return Boolean(
     alpha &&

@@ -7,6 +7,61 @@ import { createScenarioState, runGuardian, runSlice, runTrap } from "./scenario"
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+test("the slice refuses another ENS name pointing to Beta on both the initial and verified observation", async () => {
+  for (const aliasFrom of [1, 2]) {
+    const x = createFakeScenario(100_000_000_000n, "slice");
+    const offers = x.deps.offers;
+    let reads = 0;
+    x.deps.offers = async () => {
+      const result = await offers();
+      if (++reads < aliasFrom) return result;
+      return { ...result, offers: result.offers.map(o => ({ ...o, name: "alias.fixture.eth" })) };
+    };
+    await assert.rejects(runSlice(x.deps), /verified beta loan/);
+    assert.deepEqual(x.market.sends, []);
+  }
+});
+
+test("completed historical address-only jobs remain readable while unfinished ones require prior-revision reconciliation", async () => {
+  const x = createFakeScenario(100_000_000_000n, "slice");
+  await runSlice(x.deps);
+  const id = x.state.read().scenario!.id + "/slice-open";
+  x.state.update(s => {
+    delete s.jobs[id].requirement!.lenderName;
+  });
+  const prior = JSON.stringify(x.state.read().jobs[id]);
+  x.state.start("trap", 12345n, true);
+  assert.equal(JSON.stringify(x.state.read().jobs[id]), prior);
+  const sends = x.market.sends.length;
+  assert.throws(
+    () =>
+      x.state.update(s => {
+        s.jobs[id].done = false;
+      }),
+    /4179dfb/,
+  );
+  assert.equal(x.market.sends.length, sends);
+  assert.throws(
+    () =>
+      x.state.update(s => {
+        s.requests["5"] = {
+          source: id,
+          actor: "agent",
+          approvalEvidence: null,
+          fillEvidence: null,
+          approvalHash: null,
+          approvalFailure: null,
+          approvedLogged: false,
+          complete: false,
+          attempt: 0,
+          outcome: null,
+        };
+      }),
+    /4179dfb/,
+  );
+  assert.equal(JSON.stringify(x.state.read().jobs[id]), prior);
+});
+
 function* trapPrices() {
   for (let discount = 300n; discount <= 600n; discount += 25n)
     for (let daysRemaining = 0n; daysRemaining <= 91n; daysRemaining++)

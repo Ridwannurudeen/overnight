@@ -1,4 +1,5 @@
 import type { DiscoveryResult, LenderTerms } from "../../../ens/src/index";
+import { nonzeroAddress } from "../../../ens/src/records";
 import { assessAnnouncement } from "./assess";
 import { createNoticeCache } from "./notices";
 import { type OfferSources, createChainOfferReader, loadOffers } from "./offers";
@@ -81,6 +82,140 @@ function input(offers: PolicyInput["offers"]): PolicyInput {
     loan: null,
   };
 }
+
+test("Beta raw identity mismatches are rejected before chain reads and assessment while other names remain visible", async () => {
+  const beta: LenderTerms = { ...terms, name: "beta.lenders.eth", account: other, notice: "Beta bulletin." };
+  for (const [changed, mirror] of [
+    [{ hederaAccountId: "0.0.99" }, { account: beta.hederaAccountId, evm_address: other }],
+    [{ account: lender }, { account: beta.hederaAccountId, evm_address: other }],
+    [{ lendingContract: lender }, { account: beta.hederaAccountId, evm_address: other }],
+    [{}, { account: "0.0.99", evm_address: other }],
+    [{}, { account: beta.hederaAccountId, evm_address: lender }],
+    [{}, null],
+  ] as const) {
+    const source = sources({ lenders: [terms, { ...beta, ...changed }], rejected: [] });
+    const checked: string[] = [],
+      assessed: string[] = [];
+    const chain = source.chain,
+      assess = source.notices.assess;
+    source.chain = address => {
+      checked.push(address);
+      return chain(address);
+    };
+    source.notices = {
+      assess: (text, now) => {
+        assessed.push(text);
+        return assess(text, now);
+      },
+    };
+    source.beta = { address: other, accountId: beta.hederaAccountId, mirror: async () => mirror };
+    const result = await loadOffers(source, "lenders.eth", market, 2, 1000n);
+    assert.deepEqual(
+      result.offers.map(x => x.name),
+      [terms.name],
+    );
+    assert.deepEqual(
+      result.rejected.map(x => x.name),
+      [beta.name],
+    );
+    assert.deepEqual(checked, [lender]);
+    assert.deepEqual(assessed, [terms.notice]);
+  }
+  let reads = 0;
+  const source = sources({ lenders: [beta], rejected: [] });
+  source.beta = {
+    address: other,
+    accountId: beta.hederaAccountId,
+    mirror: async () => {
+      reads++;
+      return { account: reads === 1 ? beta.hederaAccountId : "0.0.99", evm_address: other };
+    },
+  };
+  assert.equal((await loadOffers(source, "lenders.eth", market, 2, 1000n)).offers[0]?.name, beta.name);
+  assert.equal((await loadOffers(source, "lenders.eth", market, 2, 1001n)).offers.length, 0);
+  assert.equal(reads, 2);
+});
+
+test("the actual public directory and authorized run use identical ENS and Mirror providers with independent notice privileges", async t => {
+  const { directory } = await import("./public-runtime");
+  const { runDeps } = await import("./operator");
+  const { loadStore, saveStore } = await import("./store");
+  const { writePrivateFile } = await import("../../../ens/src/private-file");
+  const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
+  const { mkdtempSync, readdirSync, unlinkSync, rmdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os"),
+    { join } = await import("node:path");
+  let unmocked = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    unmocked++;
+    throw Error("No real provider in the directory fixture.");
+  });
+  const cwd = process.cwd(),
+    dir = mkdtempSync(join(tmpdir(), "slice-directory-"));
+  process.chdir(dir);
+  t.after(() => {
+    process.chdir(cwd);
+    for (const f of readdirSync(dir)) unlinkSync(join(dir, f));
+    rmdirSync(dir);
+  });
+  const store = loadStore(),
+    signer = privateKeyToAccount(generatePrivateKey()),
+    key = generatePrivateKey(),
+    beta = privateKeyToAccount(key);
+  store.parent = "lenders.eth";
+  store.market = { address: market, contractId: "0.0.100" };
+  store.accounts.push({ role: "beta", address: beta.address, accountId: "0.0.1234", key });
+  saveStore(store);
+  const entity = { address: other, contractId: "0.0.123" },
+    desk = { operator: signer.address, bill: entity, cash: entity, stablecoin: entity, token: entity, feed: entity };
+  writePrivateFile(".desk.json", JSON.stringify(desk));
+  const row: LenderTerms = {
+      ...terms,
+      name: "beta.lenders.eth",
+      account: nonzeroAddress(beta.address, "fixture Beta"),
+    },
+    source = sources({ lenders: [row], rejected: [] });
+  let scans = 0,
+    mirrors = 0,
+    calls = 0;
+  const providers = {
+    discover: (parent: string) => {
+      scans++;
+      return source.discover(parent);
+    },
+    chain: source.chain,
+    now: async () => 1234n,
+    mirror: async () => {
+      mirrors++;
+      return { account: "0.0.1234", evm_address: beta.address };
+    },
+  };
+  const publicFirst = await directory(undefined, providers);
+  assert.equal(publicFirst.offers[0].assessment.status, "parse-error");
+  const auth = createNoticeCache(async () => {
+    calls++;
+    return {
+      status: "assessed",
+      instructionAttempt: false,
+      confidenceBps: 9000,
+      avoid: false,
+      reason: "Steady.",
+      rateBps: null,
+      marginCalls: [],
+    };
+  }, ".overnight-notices.json");
+  const signed = await directory(auth, providers);
+  const ctx = { store, desk, operator: { account: signer, accountId: "0.0.30" } };
+  const ordinary = await runDeps(ctx, providers).offers(),
+    publicAfter = await directory(undefined, providers);
+  assert.equal(scans, 4);
+  assert.equal(mirrors, 4);
+  assert.equal(calls, 1);
+  assert.equal(unmocked, 0);
+  assert.deepEqual(ordinary.offers, signed.offers);
+  assert.deepEqual(publicAfter.offers, signed.offers);
+  assert.equal(signed.offers[0].resolvedLender, beta.address);
+});
 
 test("a matching lender becomes an offer with chain terms and assessment", async () => {
   const loaded = await loadOffers(sources(), "lenders.eth", market, 2, 1_000n);

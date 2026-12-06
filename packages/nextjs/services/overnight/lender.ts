@@ -36,8 +36,9 @@ export function signingTerms(
   address: Address,
   market: Address,
   request: RequestTerms,
+  parent: string | null,
 ): LenderDecision {
-  const named = offers.filter(o => o.name.split(".")[0] === signer);
+  const named = parent ? offers.filter(o => o.name === signer + "." + parent) : [];
   const own = named.length === 1 ? named[0] : null;
   const r = own?.records;
   const terms =

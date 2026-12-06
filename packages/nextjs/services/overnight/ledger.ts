@@ -68,6 +68,8 @@ export type Context = {
   store: Store;
   ledger?: Ledger;
   persist?: (store: Store) => void;
+  beforeSend?: (id: string, command: Command) => Promise<void>;
+  beforeSign?: (address: Address, required: bigint) => Promise<void>;
 };
 export function loadContext(file?: string, deskFile?: string, mode: "shared" | "handoff" = "shared"): Context {
   const result = getOperator();
@@ -85,10 +87,19 @@ export function roleAccount(ctx: Context, role: Role): Account {
 export function put(ctx: Context, change: () => void): void {
   updateStore(ctx.store, change, ctx.ledger ? (ctx.persist ?? saveStore) : saveStore);
 }
-export function checkpointSigner(account: PrivateKeyAccount, checkpoint: (hash: Hex) => void): PrivateKeyAccount {
+export function checkpointSigner(
+  account: PrivateKeyAccount,
+  checkpoint: (hash: Hex) => void,
+  beforeSign?: Context["beforeSign"],
+): PrivateKeyAccount {
   return {
     ...account,
     async signTransaction(tx, options) {
+      if (beforeSign) {
+        if (typeof tx.gas !== "bigint" || typeof tx.gasPrice !== "bigint")
+          throw Error("Cannot verify the prepared legacy transaction gas budget.");
+        await beforeSign(account.address, tx.gas * tx.gasPrice + (tx.value ?? 0n));
+      }
       const bytes = await account.signTransaction(tx, options);
       checkpoint(keccak256(bytes));
       return bytes;
@@ -183,7 +194,7 @@ export function getLedger(ctx: Context): Ledger {
       const signer = stored ? privateKeyToAccount(stored.key) : ctx.operator.account;
       if (stored && !isAddressEqual(stored.address, signer.address))
         throw new Error("The stored signer does not match its address.");
-      const account = checkpointSigner(signer, checkpoint);
+      const account = checkpointSigner(signer, checkpoint, ctx.beforeSign);
       if (command.kind === "fund")
         return withTxLock(() => sendTransaction({ account, to: command.to, data: "0x", value: command.value }));
       const result =
@@ -270,6 +281,7 @@ export async function transact(ctx: Context, ledger: Ledger, id: string, command
   for (const [other, attempts] of Object.entries(ctx.store.transactions)) {
     if (other !== id && attempts.at(-1)?.state === "signed") await recorded(ctx, ledger, other);
   }
+  await ctx.beforeSend?.(id, command);
   let receipt: Receipt;
   try {
     receipt = await ledger.send(command, hash =>

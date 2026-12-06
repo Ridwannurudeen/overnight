@@ -258,7 +258,14 @@ export class FakeMarket implements MarketPort {
   private admission(q: Quote, offers: readonly LenderOffer[]) {
     const signer = lenders.find(l => wallet[l] === q.lender);
     if (!signer) throw Error("UnknownLender");
-    return signingTerms(offers, signer, q.lender, contract, { maxRateBps: q.rateBps, thresholdFloorBps: q.floorBps });
+    return signingTerms(
+      offers,
+      signer,
+      q.lender,
+      contract,
+      { maxRateBps: q.rateBps, thresholdFloorBps: q.floorBps },
+      "fixture.eth",
+    );
   }
   async execute(actor: Actor, a: Action, operationId?: string, options?: RecoveryCheckpoint): Promise<Execution> {
     if (a.type === "wait" || a.type === "refuse") {
@@ -472,6 +479,7 @@ export function createFakeScenario(price: bigint, kind: ScenarioKind) {
     audit: createAudit({ transport: hcs.port, fetcher: hcs.fetcher }),
     plan: actor => state.plan(actor),
     lenderAddress: l => wallet[l],
+    lenderName: l => l + ".fixture.eth",
     waitUntil: async t => {
       if (t > market.now) market.now = t;
     },

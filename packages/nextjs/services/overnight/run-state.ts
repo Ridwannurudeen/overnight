@@ -119,19 +119,39 @@ export type Outcome = z.infer<typeof resultSchema>;
 const requirement = z.strictObject({
   type: z.enum(["borrow", "request-approval", "repay", "refuse", "wait"]),
   lender: addr.optional(),
-  trap: z.strictObject({ lender: addr, notice: z.string(), threshold: textInt, at: textInt }).optional(),
+  lenderName: z.string().min(1).optional(),
+  trap: z
+    .strictObject({
+      lender: addr,
+      name: z.string().min(1).optional(),
+      notice: z.string(),
+      threshold: textInt,
+      at: textInt,
+    })
+    .optional(),
 });
 export type ScenarioRequirement = z.infer<typeof requirement>;
-const job = z.strictObject({
-  actor,
-  requirement: requirement.nullable(),
-  recoverySource: z.string().optional(),
-  first: z.string(),
-  verified: z.string().nullable(),
-  outcome: resultSchema.nullable(),
-  done: z.boolean(),
-  attempt: z.number().int().nonnegative(),
-});
+const job = z
+  .strictObject({
+    actor,
+    requirement: requirement.nullable(),
+    recoverySource: z.string().optional(),
+    first: z.string(),
+    verified: z.string().nullable(),
+    outcome: resultSchema.nullable(),
+    done: z.boolean(),
+    attempt: z.number().int().nonnegative(),
+  })
+  .superRefine(j => {
+    if (
+      !j.done &&
+      j.requirement?.lender &&
+      (!j.requirement.lenderName || (j.requirement.trap && !j.requirement.trap.name))
+    )
+      throw new DecisionJournalVersionError(
+        "Reconcile the saved address-only decision with revision 4179dfb before upgrading.",
+      );
+  });
 const guardian = z.strictObject({
   source: z.string(),
   actor,
@@ -151,6 +171,7 @@ export type ScenarioKind = z.infer<typeof mode>;
 const scenario = z.strictObject({
   id: z.string(),
   kind: mode,
+  cli: z.literal(true).optional(),
   start: textInt,
   done: z.boolean(),
   actors: z.strictObject({ agent: actorPlan, bot: actorPlan }),
@@ -174,26 +195,40 @@ const step = z.strictObject({
   done: z.boolean(),
 });
 export class DecisionJournalVersionError extends Error {}
-const schema = z.strictObject({
-  v: z.preprocess(value => {
-    if (value === 1 || value === 2) {
-      const revision = value === 1 ? "9be25a1" : "e818fa7";
-      throw new DecisionJournalVersionError(
-        "Unsupported decision journal version. Reconcile outstanding operations with revision " +
-          revision +
-          " before upgrading.",
-      );
+const schema = z
+  .strictObject({
+    v: z.preprocess(value => {
+      if (value === 1 || value === 2) {
+        const revision = value === 1 ? "9be25a1" : "e818fa7";
+        throw new DecisionJournalVersionError(
+          "Unsupported decision journal version. Reconcile outstanding operations with revision " +
+            revision +
+            " before upgrading.",
+        );
+      }
+      return value;
+    }, z.literal(3)),
+    active: z.string().nullable(),
+    guardianActive: z.string().nullable(),
+    activeStep: z.string().nullable(),
+    jobs: z.record(z.string(), job),
+    requests: z.record(z.string(), guardian),
+    steps: z.record(z.string(), step),
+    scenario: scenario.nullable(),
+  })
+  .superRefine(s => {
+    for (const r of Object.values(s.requests)) {
+      const requirement = s.jobs[r.source]?.requirement;
+      if (
+        !r.complete &&
+        requirement?.lender &&
+        (!requirement.lenderName || (requirement.trap && !requirement.trap.name))
+      )
+        throw new DecisionJournalVersionError(
+          "Reconcile the saved address-only guardian request with revision 4179dfb before upgrading.",
+        );
     }
-    return value;
-  }, z.literal(3)),
-  active: z.string().nullable(),
-  guardianActive: z.string().nullable(),
-  activeStep: z.string().nullable(),
-  jobs: z.record(z.string(), job),
-  requests: z.record(z.string(), guardian),
-  steps: z.record(z.string(), step),
-  scenario: scenario.nullable(),
-});
+  });
 export const RUN_FILE = ".overnight-run.json";
 export function createScenarioState(file?: string) {
   const db = journal(file, schema, () => ({
@@ -206,7 +241,7 @@ export function createScenarioState(file?: string) {
     steps: {},
     scenario: null,
   }));
-  function start(kind: ScenarioKind, now: bigint, newRun = false) {
+  function start(kind: ScenarioKind, now: bigint, newRun = false, cli = false) {
     const previous = db.read().scenario;
     if (previous && (!previous.done || !newRun)) {
       if (previous.kind !== kind)
@@ -229,7 +264,14 @@ export function createScenarioState(file?: string) {
     db.update(s => {
       if (s.active || s.guardianActive || s.activeStep)
         throw Error("Reconcile the active operation before starting another scenario.");
-      s.scenario = { id, kind, start: String(now), done: false, actors: { agent: plan(), bot: plan() } };
+      s.scenario = {
+        id,
+        kind,
+        start: String(now),
+        ...(cli ? { cli: true as const } : {}),
+        done: false,
+        actors: { agent: plan(), bot: plan() },
+      };
     });
     return id;
   }
