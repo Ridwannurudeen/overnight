@@ -90,10 +90,15 @@ const pageSchema = z.object({
 });
 export const MIRROR = "https://testnet.mirrornode.hedera.com/api/v1";
 export async function mirrorJson(url: string, fetcher: typeof fetch, notFound = false): Promise<unknown> {
-  const response = await fetcher(url, { cache: "no-store", signal: AbortSignal.timeout(12000), redirect: "error" });
-  if (notFound && response.status === 404) return null;
-  if (!response.ok) throw Error("Hedera mirror returned HTTP " + response.status + ".");
-  return response.json();
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetcher(url, { cache: "no-store", signal: AbortSignal.timeout(12000), redirect: "error" });
+    if (notFound && response.status === 404) return null;
+    if (response.ok) return response.json();
+    if (attempt === 3 || (response.status !== 429 && (response.status < 500 || response.status > 599)))
+      throw Object.assign(Error("Hedera mirror returned HTTP " + response.status + "."), { status: response.status });
+    await response.body?.cancel();
+    await new Promise<void>(resolve => setTimeout(resolve, 400 * 2 ** attempt));
+  }
 }
 export async function readAuditMessages(
   topicId: string | null,

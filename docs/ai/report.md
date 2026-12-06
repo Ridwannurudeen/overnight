@@ -2014,3 +2014,36 @@ pass; fresh requirements verification remains required before final submission.
 Independent cold review approved the final runbook, corrected recording script
 and build-plan closure and independently rechecked HTTPS, state and links:
 [brief](prompts/task12-hosting.md), [review](reviews/task12-hosting-review.md).
+
+## Task10 mirror HTTP recovery before the clean run
+
+The reserved fresh run6e44e505-e1a3-40c0-9ae6-dc227fda6e1c stopped during
+preparation, with no financial transaction, notice, assessment or clock start.
+The original CLI suppressed its underlying exception. A protected-copy
+diagnostic subsequently verified the predecessor and all reset reads, stopping
+deliberately at the final checkpoint save. All original journal hashes stayed
+unchanged, and EVM, native HCS and child sends were disabled in the diagnostic.
+
+A separately reviewed operational wrapper retained only error classes, numeric
+status and source-relative frames on the normal same-UUID resume. It exposed
+mirrorJson's non-successful HTTP response while verifying an existing physical
+HCS receipt, before the trap evidence callback. The original HTTP status was
+not retained, so this is not evidence of a particular429 or503 response. A
+fresh direct read of the original topic-creation receipt returned HTTP200.
+Both failed attempt logs are retained; neither counts as a completed trap.
+
+The shared mirror reader now makes at most four GET attempts for HTTP429 and
+500 through599, waiting400,800 and1600ms. It cancels discarded response bodies
+and retains numeric HTTP status on exhaustion. Optional404, permanent errors,
+transport failures and malformed successful JSON retain their fail-closed
+behavior. No SDK send, transaction ID, acknowledgment, wire bytes or receipt
+comparison changed.
+
+Root saw two new tests fail before the fix, then all17 focused audit tests
+pass. The frozen patch passed typechecking, strict lint, all344 serialized
+web tests with zero failures or skips in428338.7589ms, and the production
+build. Independent cold review approved both source hashes:
+[brief](prompts/task10-mirror-http.md), [review](reviews/task10-mirror-http-review.md).
+After the suite, all six private journals matched the protected diagnostic
+copies byte for byte. The clean run remains reserved under the same UUID;
+there is still no successful full Task10 proof at this checkpoint.
