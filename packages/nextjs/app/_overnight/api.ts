@@ -5,9 +5,10 @@ export async function post<T>(route: string, body: object, token?: string): Prom
     body: JSON.stringify(body),
     cache: "no-store",
   });
-  const payload = await response.json();
+  const payload = await response.json().catch(() => null);
   if (!response.ok)
-    throw new Error(typeof payload.error === "string" ? payload.error : "The request could not be completed.");
+    throw new Error(typeof payload?.error === "string" ? payload.error : "The request could not be completed.");
+  if (payload === null) throw new Error("The server reply could not be read. Try again.");
   return payload as T;
 }
 export const errorText = (error: unknown) =>
