@@ -1370,3 +1370,30 @@ types/lints,142 contract tests plus existing skip, compiler/pin checks and
 production build recorded above. The only later source change is this ENS
 test launcher, checked by the full ENS run. Funded explicit closure and a real
 successor borrow/repayment remain separate next steps.
+
+## Task 8b live recovery: expired unopened run explicitly closed
+
+On `b7ed742`, the guarded command with the original UUID completed once as
+`abandoned-unopened`. The original slice and scenario were retained in their
+archives. The disposition does not create a repayment terminal or satisfy
+Task9's prerequisite. No financial transaction was submitted during closure.
+
+Root independently checked the original anchor transaction and all10 native
+audit attempts against public RPC/Mirror, including nine decoded logical HCS
+records. The new closure record names the original event, has no financial
+transaction IDs and reports `no-future-inflow`. The public closure block43989208
+has hash `0xac7c069a531fc5cdbd7d13cdf62073bb5f21867eb6dc2aabfc00921f9ac44d4e`
+and timestamp1796528891. At that canonical block, agent cash remains10000cents,
+free bills11, held bills0, outstanding principal0, nextRequestId1 and
+nextLoanId1. The dedicated feed retains the original maturity1796522657. Root
+rechecked the block hash after those historical reads.
+
+The new native transaction is
+[SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796528909-887186082),
+with [HCS sequence9](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/9)
+at consensus1796528920.250267104. Its charged fee is793587tinybar
+(0.00793587HBAR). Together with the previously verified audit transactions, the
+original run's native audit charged fees total0.46250932HBAR, excluding its
+original EVM feed anchor fee. There is still no loan, inflow or repayment from
+this archived run. The next normal invocation may create a distinct verified
+successor intent and original clock; it must actually borrow and repay.
