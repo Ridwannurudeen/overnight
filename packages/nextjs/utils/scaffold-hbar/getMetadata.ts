@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
 
-const baseUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
-  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-  : `http://localhost:${process.env.PORT || 3000}`;
-const titleTemplate = "%s | Scaffold-HBAR";
+const baseUrl = "https://overnight.gudman.xyz";
+const titleTemplate = "%s | Overnight";
 
 export const getMetadata = ({
   title,
@@ -29,13 +27,19 @@ export const getMetadata = ({
         template: titleTemplate,
       },
       description: description,
+      siteName: "Overnight",
+      type: "website",
       images: [
         {
           url: imageUrl,
+          width: 1200,
+          height: 630,
+          alt: "Overnight: model reads prose, plain code decides",
         },
       ],
     },
     twitter: {
+      card: "summary_large_image",
       title: {
         default: title,
         template: titleTemplate,
@@ -44,7 +48,7 @@ export const getMetadata = ({
       images: [imageUrl],
     },
     icons: {
-      icon: [{ url: "/favicon.png", sizes: "32x32", type: "image/png" }],
+      icon: [{ url: "/favicon.png", sizes: "256x256", type: "image/png" }],
     },
   };
 };

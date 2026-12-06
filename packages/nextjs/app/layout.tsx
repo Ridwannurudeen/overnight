@@ -21,14 +21,11 @@ const mono = JetBrains_Mono({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  ...getMetadata({
-    title: "Overnight",
-    description:
-      "A treasury agent and a fixed-rule bot borrow against tokenised Treasury bills on Hedera testnet. A model reads lender notices; plain code decides.",
-  }),
-  title: { default: "Overnight", template: "%s | Overnight" },
-};
+export const metadata: Metadata = getMetadata({
+  title: "Overnight",
+  description:
+    "A treasury agent and a fixed-rule bot borrow against tokenised Treasury bills on Hedera testnet. A model reads lender notices; plain code decides.",
+});
 
 const ScaffoldHbarApp = ({ children }: { children: React.ReactNode }) => {
   return (
