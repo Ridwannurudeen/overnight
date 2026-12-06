@@ -42,6 +42,9 @@
     "lint-staged": "lint-staged"
   },
   "packageManager": "yarn@3.2.3",
+  "resolutions": {
+    "next@npm:15.5.29/sharp": "npm:0.35.5"
+  },
   "devDependencies": {
     "husky": "^9.1.6",
     "lint-staged": "^15.2.10"

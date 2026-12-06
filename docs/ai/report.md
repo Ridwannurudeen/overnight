@@ -1781,3 +1781,57 @@ by root. [Brief](prompts/task10-clock.md) and [review](reviews/task10-clock-revi
 Live signing remains suspended pending owner-journal restoration and independent
 verification. The original failed run is not closed and the two fresh successful
 runs remain unverified.
+
+## Task 12 release security prerequisites
+
+Pinned Next and eslint-config-next to15.5.29, and Next's sharp dependency to
+0.35.5. The package manager generated the lockfile. Both upgrade and immutable
+installation used --mode=skip-build, avoiding workspace lifecycle environment
+copies. The Foundry environment file already existed; it was not opened.
+The official November security release identifies15.5.29 as the patched
+maintenance release: https://nextjs.org/blog/november-2026-security-release.
+
+The legacy account lookup now rejects every network except testnet before
+fetch. Its regression first demonstrated the unwanted mainnet lookup through
+a local mock, then passed for omitted/testnet/TESTNET and rejected
+mainnet/MAINNET/empty/unknown with no further fetch.
+
+Root typecheck, strict lint and production build passed on Next15.5.29, with
+all eight static pages and completed traces. Actual native optimizer loading
+resolved sharp0.35.5/libvips8.18.7 on Windows x64, and a PNG pixel round trip
+passed. The first full web run passed340 cases but one existing launcher child
+exceeded15seconds. That unchanged launcher passed in isolation in9286.7663ms.
+The full serialized suite then passed all341 tests, zero failures or skips,
+in248177.2405ms. No assertion or timeout was weakened.
+
+Independent review approved all five source files and the scoped lockfile
+changes: [brief](prompts/task12-security.md), [review](reviews/task12-security-review.md).
+The build plan now records Claude's video/presentation and submission-prefill
+ownership, the installed dependency pins, safe installs and the CLI artifact
+requirement. The owner prioritizes Task12 hosting before finishing Task10.
+Linux native verification and actual deployment are not claimed here.
+
+### Restored state investigation
+
+The owner restored only the market journal from Windows Previous Versions,
+last written05:51:55UTC,40700bytes. Root made a verified owner-only backup
+outside the published repository before any change. All six account keys
+match their known public addresses. Task9 setup and directory records survive;
+Task10's22 financial records, two opening operations, payroll markers and
+new loan pointers are missing from the restored copy. No key is reproduced.
+
+At Hedera block43999075, hash
+0x3d8f3559917fa1aeb9af0a065d2b207dd192b6a34867c705fdcf3f5b19314719,
+loan1 was repaid; bot loan2 and agent loan3 remained open, each with950000
+principal and10 held bills. Their debts were953018 and952943 cents respectively.
+Both holds had expired but remained held. The agent had952943 cash and the bot
+10000. Strict physical HCS readback passed for the original failed trap's10
+rows, including the reused topic. This is reconciliation evidence, not closure.
+
+Two original unsigned cleanup intent amounts are not uniquely recoverable:
+canonical debt bounds for the first attempt were951791 to951919 cents and for
+the retry952047 to952943. Root will not guess their historical action bindings.
+The owner chose fresh recovery IDs while retaining every confirmed receipt and
+marking the original intent details unknown. Signing remains stopped until
+state reconciliation, tests and independent review finish. Other journals
+have not been replaced or rolled back.

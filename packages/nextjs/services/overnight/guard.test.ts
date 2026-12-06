@@ -8,6 +8,37 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const req = (text: string) => new Request("http://local", { method: "POST", body: text });
+test("the public account lookup accepts only testnet and rejects other networks before fetching", async t => {
+  const oldMirror = process.env.HEDERA_MIRROR_TESTNET_URL;
+  process.env.HEDERA_MIRROR_TESTNET_URL = "https://testnet.mirrornode.hedera.com";
+  t.after(() => {
+    if (oldMirror === undefined) delete process.env.HEDERA_MIRROR_TESTNET_URL;
+    else process.env.HEDERA_MIRROR_TESTNET_URL = oldMirror;
+  });
+  const address = "0x" + "1".repeat(40);
+  const fetcher = t.mock.method(globalThis, "fetch", async (url: string | URL | Request) => {
+    assert.equal(String(url), "https://testnet.mirrornode.hedera.com/api/v1/accounts/" + address);
+    return Response.json({ account: "0.0.123" });
+  });
+  const { GET } = await import("../../app/api/hedera/account/route");
+  for (const network of [undefined, "testnet", "TESTNET"]) {
+    const url = new URL("http://local/api/hedera/account");
+    url.searchParams.set("evm", address);
+    if (network !== undefined) url.searchParams.set("network", network);
+    const response = await GET(new Request(url));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { accountId: "0.0.123" });
+  }
+  assert.equal(fetcher.mock.callCount(), 3);
+  for (const network of ["mainnet", "MAINNET", "", "unknown"]) {
+    const url = new URL("http://local/api/hedera/account");
+    url.searchParams.set("evm", address);
+    url.searchParams.set("network", network);
+    assert.equal((await GET(new Request(url))).status, 400);
+    assert.equal(fetcher.mock.callCount(), 3);
+  }
+});
+
 test("every signing route refuses missing or wrong tokens and an unset server token before parsing", async t => {
   const routes = [
     await import("../../app/api/overnight/tick/route"),

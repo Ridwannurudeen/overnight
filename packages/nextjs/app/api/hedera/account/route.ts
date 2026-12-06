@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
 
-const MIRROR_BASE: Record<string, string> = {
-  testnet: process.env.HEDERA_MIRROR_TESTNET_URL ?? "https://testnet.mirrornode.hedera.com",
-  mainnet: process.env.HEDERA_MIRROR_MAINNET_URL ?? "https://mainnet.mirrornode.hedera.com",
-};
+const MIRROR_BASE = process.env.HEDERA_MIRROR_TESTNET_URL ?? "https://testnet.mirrornode.hedera.com";
 
 const EVM_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
@@ -16,8 +13,10 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Missing or invalid EVM address" }, { status: 400 });
   }
 
-  const base = MIRROR_BASE[network] ?? MIRROR_BASE.testnet;
-  const url = `${base}/api/v1/accounts/${evm}`;
+  if (network !== "testnet") {
+    return NextResponse.json({ error: "Only Hedera testnet is supported" }, { status: 400 });
+  }
+  const url = `${MIRROR_BASE}/api/v1/accounts/${evm}`;
 
   try {
     const res = await fetch(url, { next: { revalidate: 60 } });

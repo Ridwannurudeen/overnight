@@ -23,7 +23,7 @@ The latest owner chat overrides the brief’s old deadlines and Owner-only publi
 
 **Architecture:** pure decision code (`policy.ts`, `bot.ts`) fed by verified ENS and chain data plus a typed model reading of each lender's notice. A multi-lender repo contract (`OvernightRepo.sol`) enforces margin-call notice and a guardian mandate. Every decision goes to the Hedera Consensus Service (HCS). A Next.js screen compares cheapest-now, never-callable and the announcement-reading agent. Only the agent and cheapest-now bot execute; the floor rule is a pure displayed comparison.
 
-**Tech stack:** Node 24, Yarn 3.2.3 (`tools\bin\yarn.cmd`), Next 15.5.12, viem 2.39.0 (web) and 2.58.10 (ENS), zod 4.6.7, `@anthropic-ai/sdk` 1.17.0, `@hiero-ledger/sdk` 2.80.0, Foundry 1.7.1 (`%USERPROFILE%\.foundry\bin`; the `forge` on PATH is a different program).
+**Tech stack:** Node 24, Yarn 3.2.3 (`tools\bin\yarn.cmd`), Next 15.5.29 with sharp 0.35.5, viem 2.39.0 (web) and 2.58.10 (ENS), zod 4.6.7, `@anthropic-ai/sdk` 1.17.0, `@hiero-ledger/sdk` 2.80.0, Foundry 1.7.1 (`%USERPROFILE%\.foundry\bin`; the `forge` on PATH is a different program).
 
 **Spec:** `docs/GOAL-codex-overnight.md` in the repository. Read it first. Where this plan is more exact, follow this plan.
 
@@ -479,7 +479,7 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 
 **File:** `docs/deploy.md`. The app keeps state in files and memory, so it runs as one long-lived Node process (a VPS), not serverless.
 - Target hostname: `overnight.gudman.xyz`, selected by the owner. DNS, TLS and deployment remain unverified. Deployment is authorized; ask early for DNS changes or manual authentication that cannot be performed.
-- [ ] Cover: Node 24; `yarn install`; `npm --prefix packages/ens ci`; `yarn next:build`; copying `.desk.json`, `.overnight.json` and the environment securely; process manager; HTTPS reverse proxy that sets the client address used by the rate limit; health check; rollback. The deployed server needs no contract artifact because `abi.ts` is committed.
+- [ ] Cover: Node 24; `yarn install --immutable --mode=skip-build`; `npm --prefix packages/ens ci --include=dev`; `yarn next:build`; coherent private journal transfer and an owner-installed web environment; process manager; HTTPS reverse proxy that sets the client address used by the rate limit; health check; rollback. Public reads use committed ABIs. A server that owns the signing CLI also needs the two verified Solidity 0.8.35 deployment artifacts. Never run Yarn lifecycle builds that copy a real Foundry environment file.
 - [ ] Test the production build locally. Deploy only Overnight on the owner’s VPS after green prerequisites. Verify HTTPS, health, desktop and phone layouts and rollback. Do not change other services. Have the deployed demo and `docs/demo-script.md` ready by Sunday 12:00 WAT.
 
 ## ENS work: mandatory E0 and conditional extras
@@ -502,7 +502,7 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 - State that an unannounced call can hit the agent too: that is the priced risk of callable borrowing. Disclose borrower key ownership, expiring holds, keeper/guardian limits, synthetic clock, ENS snapshot/upgrades and unaudited code.
 - Liquidation contract is unchanged: nine bills at par do not cover 9,500, so the ten-bill hold is the fewest covering the debt. Explain full seizure, surplus about 3–5% plus the measured live figure, without claiming a refund.
 - `docs/ai/README.md`: development tools and owner-supplied outside critique/plan records, with prompts/reviews. Keep AI disclosure in documents, no attribution lines in commits or code.
-- `docs/demo-script.md`: three-minute human-voice film, two-to-four-minute permitted length, real decision/action and live ENS evidence. Show the calm twin, prose call, cure gap, HCS/guardian and hypothetical preview honestly. Have the script ready by Sunday 12:00; the owner records with their own voice. Codex prepares the submission and submits only after the final yes.
+- `docs/demo-script.md`: three-minute human-voice film, two-to-four-minute permitted length, real decision/action and live ENS evidence. Show the calm twin, prose call, cure gap, HCS/guardian and hypothetical preview honestly. Have the script ready by Sunday 12:00. Claude handles video/presentation and submission prefill; the owner records their own voice. Codex retains implementation, live testnet runs, deployment and the technical handoff. Final submission still requires the owner's explicit yes.
 - Commit `docs: README, AI disclosure, deploy runbook and demo script` after validation.
 
 ## Task 13b: Outside critique and agreed revision
@@ -516,13 +516,13 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 - [ ] Secret scan of the whole history for 64-hex keys and `.env` content.
 - [ ] Remove username-containing local paths from current files and history only after a git bundle backup. This rewrite is authorized: preserve every commit, verify the old/new commit mapping, then repeat the whole-history secret scan. Keep the backup private and outside published refs.
 - [ ] Create the public GitHub repository named `overnight` under the owner’s account and make the initial push only after the final whole-history secret scan passes. Prefer the first push after history cleanup so no force push is needed.
-- [ ] Re-read the current event and both prize requirements. Prepare every submission field, image and verified link, disclosing AI use as required. Answers must be plain and human with no dashes. Show final text and links by Sunday 16:45 WAT.
+- [ ] Re-read the current event and both prize requirements. Give Claude the verified technical evidence and links for the submission prefill. Claude handles every submission field and image, disclosing AI use as required. Answers must be plain and human with no dashes. The final text and links are due for owner review by Sunday 16:45 WAT.
 
 ## Publication and manual owner steps
 
 1. Codex may create the public repository and push after the scan gate, and deploy the demo at overnight.gudman.xyz on the owner’s server after green prerequisites. Check access early. Do not change unrelated server services.
 2. The owner records the video with their own voice. Ask early for the recording, passwords and sign-ins, unavailable DNS changes, human checks, accepting terms, any payment or stake, and connecting a wallet to a website. These remain manual owner steps.
-3. Prepare the ETHGlobal submission for Hedera “Smartest DeFi Agent” and ENS “Best Integration of AI Agents with ENSv2” after re-reading their current requirements. Click Submit only on the owner’s final yes, targeting Sunday 17:15 WAT.
+3. Claude handles the ETHGlobal submission prefill for Hedera “Smartest DeFi Agent” and ENS “Best Integration of AI Agents with ENSv2” after re-reading their current requirements. Codex provides technical evidence and verified links. Click Submit only on the owner’s final yes, targeting Sunday 17:15 WAT.
 4. If GitHub, the server or ETHGlobal cannot be reached, tell the owner by Sunday 15:00 WAT with prepared artifacts and exact remaining steps.
 
 ## Delivery milestones (WAT)
