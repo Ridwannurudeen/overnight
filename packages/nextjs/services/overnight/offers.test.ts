@@ -256,6 +256,18 @@ test("a lender whose consent is missing or invalid carries it into the offer and
   }
 });
 
+test("a lender whose consent was not observed is rejected and never becomes an offer", async () => {
+  const loaded = await loadOffers(
+    sources({ lenders: [{ ...terms, consent: undefined }], rejected: [] }),
+    "lenders.eth",
+    market,
+    2,
+    1_000n,
+  );
+  assert.deepEqual(loaded.offers, []);
+  assert.deepEqual(loaded.rejected, [{ name: terms.name, reason: "The lender's consent was not observed." }]);
+});
+
 test("a discovery scan uses one SDK request per uncached lender notice and shares the result on reread", async () => {
   const input = sources({
     lenders: [terms, { ...terms, name: "beta.lenders.eth", account: other, notice: "Another bulletin." }],
