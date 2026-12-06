@@ -349,6 +349,24 @@ test("a changed refinance decision on revalidation sends nothing and the next at
   assert(JSON.parse(run.terminal!).outcome.refinance.job.endsWith("/refinance/retry-1"));
 });
 
+test("a refinance fill which misses the old loan day stops unfilled and keeps the guardian scenario fenced", async () => {
+  const b = bench(),
+    id = randomUUID(),
+    resume = b.market.resumeRequest.bind(b.market);
+  b.market.resumeRequest = async (request, validate) => {
+    b.market.now += DEMO.secondsPerDay;
+    return resume(request, validate);
+  };
+  await assert.rejects(driveGuardian(b.io(), { newRun: id }), /PendingRequestUnsafe/);
+  assert.deepEqual(names(b), happy.slice(0, 9));
+  await assert.rejects(driveGuardian(b.io(), { runId: id }), /PendingRequestUnsafe/);
+  assert.deepEqual(names(b), happy.slice(0, 9));
+  assert.equal(b.market.position("agent")?.principal, DEMO.firstPayable);
+  assert.equal(b.db.read().runs[id].phase, "running");
+  assert.throws(() => b.state.start("trap", b.market.now, true, true), /Finish the existing guardian scenario/);
+  assert.throws(() => b.state.reserveTrap(randomUUID()), /Finish the active scenario/);
+});
+
 test("no guardian action proceeds while an earlier audit record is unwritten", async () => {
   const b = bench(),
     id = randomUUID();
