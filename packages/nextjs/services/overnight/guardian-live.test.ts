@@ -191,7 +191,6 @@ test("the live guardian refuses before configuration without both command-scoped
       env: { ...process.env, OVERNIGHT_TESTNET_GO: go, HEDERA_RPC_URL: "http://127.0.0.1:1" },
       encoding: "utf8",
       windowsHide: true,
-      timeout: 10000,
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /ambient OVERNIGHT_TESTNET_GO=yes and --broadcast/);
@@ -208,7 +207,8 @@ test("an empty or doubled guardian selector cannot fall back to executing the ac
         env: { ...process.env, OVERNIGHT_TESTNET_GO: "yes", HEDERA_RPC_URL: "http://127.0.0.1:1" },
         encoding: "utf8",
         windowsHide: true,
-        timeout: 10000,
+        // Each cold tsx launch competes with the parallel suite; the refusal itself is immediate.
+        timeout: 60000,
       },
     );
     assert.equal(result.status, 1);

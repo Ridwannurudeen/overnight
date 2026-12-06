@@ -690,7 +690,8 @@ export async function executeGuardian(
     scenario: async (run, save) => {
       const live = funded(run, save),
         liveLedger = getLedger(live),
-        holder = trapHolder(ctx, run);
+        holder = trapHolder(ctx, run),
+        deps = runDeps(live);
       const calm = await assessTrapNotice(
         holder,
         "calm",
@@ -755,7 +756,7 @@ export async function executeGuardian(
       };
       const scenario = run.scenario!;
       return {
-        ...runDeps(live),
+        ...deps,
         state,
         audit,
         offers: async () => {
