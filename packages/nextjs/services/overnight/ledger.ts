@@ -249,7 +249,12 @@ function noteReceipt(ctx: Context, id: string, receipt: Receipt): Receipt {
     error.pendingTransactionId = attempt?.hash;
     throw error;
   }
-  if (attempt.state !== receipt.status)
+  if (attempt.state !== "signed" && attempt.state !== receipt.status) {
+    const error = new MarketExecutionError("Receipt status contradicts the confirmed transaction.");
+    error.pendingTransactionId = attempt.hash;
+    throw error;
+  }
+  if (attempt.state === "signed")
     put(ctx, () => {
       attempt.state = receipt.status;
     });

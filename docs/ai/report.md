@@ -2047,3 +2047,34 @@ build. Independent cold review approved both source hashes:
 After the suite, all six private journals matched the protected diagnostic
 copies byte for byte. The clean run remains reserved under the same UUID;
 there is still no successful full Task10 proof at this checkpoint.
+
+## Early core review: preserve confirmed receipt status
+
+The core review at879ec1c found that noteReceipt could overwrite a saved
+successful transaction as reverted when a later read contradicted it. A later
+payment recovery could then send again. Root reproduced the defect through
+createMarket.payBill with a real temporary durable store: two simulated
+transfers occurred where exactly one was required.
+
+The live CLI was stopped by its owned PID54672 only after a guarded application
+read confirmed the reserved6e44 run remained preparing, with no clock start or
+financial effects. This was an intentional stop, not a completed live proof.
+The original UUID, logs and journals are retained.
+
+Only a signed checkpoint may now advance to a final receipt status. A
+contradictory final status throws before any journal change and retains the
+pending hash for reconciliation. The regression passed after the fix, including
+two fresh store reloads under contradictory reads, preservation of the original
+successful status and completion from a consistent receipt without another send.
+
+Independent review approved both frozen source hashes. Root passed all345
+serialized web tests with zero failures or skips in353725.5038ms, typechecking,
+strict lint and the production build. All six private journals remained byte
+identical to the protected diagnostic copies after the stop and test suite.
+[Review brief](prompts/core-receipt-review.md), [findings and fix](reviews/core-receipt-review.md).
+
+The same core review identified the separate expired/unobserved native HCS ID
+recovery limit. The hosting runbook now documents the operational hold. Never
+infer a successful or failed native attempt from404 alone. No current run was
+observed hitting this case. Later merges and final publication claims still
+require their own final review.

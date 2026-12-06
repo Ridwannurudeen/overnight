@@ -151,3 +151,15 @@ The initial deployment has no earlier application release. Its tested fallback
 is the saved HTTP-only Overnight vhost and a stopped app; this leaves other
 services running. A service stop/start was verified during provider correction.
 Do not claim a prior-release rollback rehearsal until a second release exists.
+
+## Local signing recovery holds
+
+A native HCS transaction ID is saved before submission. If a process stops
+between those steps and the ID expires without an observed receipt, strict
+physical readback can keep that run and its failed-run closure on hold even
+after a replacement succeeds. Preserve the original ID and every journal.
+A404 alone does not establish whether a transaction was submitted or failed.
+Keep signing stopped until the original attempt has an independently
+authenticated disposition. Do not clear the attempt, invent a receipt or roll
+back state to bypass the hold. This is a recovery limit, not a claim that every
+interruption is automatically recoverable.
