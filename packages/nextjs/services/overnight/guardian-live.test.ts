@@ -10,7 +10,7 @@ import {
   setGuardianApproval,
   transferGuardianInflow,
 } from "./guardian-live";
-import type { Context, Ledger } from "./ledger";
+import type { Command, Context, Ledger } from "./ledger";
 import { DEMO, calmNotice } from "./params";
 import { type RunState, createScenarioState } from "./run-state";
 import type { SliceNetwork } from "./slice";
@@ -60,9 +60,9 @@ function bench() {
     } as AssessmentClient,
     chain = new Set<string>(),
     crash = { journal: "", mode: "after" as "after" | "before", at: 0, writes: { run: 0, guardian: 0 }, dead: false };
-  const fenced = <T extends { update(fn: (draft: never) => void): void }>(name: "run" | "guardian", target: T): T => {
+  const fenced = <D>(name: "run" | "guardian", target: { update(fn: (draft: D) => void): void }) => {
     const update = target.update.bind(target);
-    target.update = (fn: (draft: never) => void) => {
+    target.update = (fn: (draft: D) => void) => {
       if (crash.dead) throw Error("power loss");
       const n = ++crash.writes[name],
         hit = crash.journal === name && crash.at === n;
@@ -76,7 +76,6 @@ function bench() {
         throw Error("power loss");
       }
     };
-    return target;
   };
   const state = createScenarioState();
   state.start("slice", x.market.start - 3600n, true, true);
@@ -85,7 +84,8 @@ function bench() {
   });
   fenced("run", state);
   const audit = createAudit({ transport: hcs.port, fetcher: hcs.fetcher }),
-    db = fenced("guardian", guardianJournal());
+    db = guardianJournal();
+  fenced("guardian", db);
   const once = (key: string, field: keyof typeof effects) => {
     if (!chain.has(key)) {
       chain.add(key);
@@ -396,10 +396,7 @@ function chainContext(mandate: bigint, inflow: bigint) {
       if (name === "balanceOf") return blockNumber === 11n ? 10_000n + inflow : 10_000n;
       throw Error("Unexpected read " + name);
     },
-    send: async (
-      command: { signer: string; to: Address; abi: never; functionName: string; args: readonly unknown[] },
-      checkpoint: (h: Hex) => void,
-    ) => {
+    send: async (command: Extract<Command, { kind: "call" }>, checkpoint: (h: Hex) => void) => {
       const hash = padHex(("0x" + (sent.length + 1).toString(16)) as Hex, { size: 32 });
       sent.push(hash);
       checkpoint(hash);
