@@ -28,8 +28,8 @@ export const Footer = () => (
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
         <span className="inline-flex items-center gap-2 text-[13px] text-ov-t2">
           <span className="relative h-4 w-4">
-            <Image alt="" fill src="/Hedera-Icon-Dark.svg" className="dark:hidden" />
-            <Image alt="" fill src="/Hedera-Icon-White.svg" className="hidden dark:block" />
+            <Image alt="" fill src="/Hedera-Icon-Dark.svg" className="hidden [[data-theme=light]_&]:block" />
+            <Image alt="" fill src="/Hedera-Icon-White.svg" className="[[data-theme=light]_&]:hidden" />
           </span>
           Built on Hedera
         </span>
