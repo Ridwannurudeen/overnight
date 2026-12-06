@@ -370,7 +370,7 @@ export function PlaygroundSection({ state }: { state: DashboardState }) {
                         className={`relative flex min-h-11 flex-col items-start gap-1 rounded-[10px] border p-3 text-left transition-colors duration-150 ${
                           on
                             ? "border-ov-selected bg-ov-acc-soft"
-                            : "border-ov-line bg-ov-s1 hover:border-ov-line-strong hover:bg-ov-s2"
+                            : "border-ov-line bg-ov-s1 hover:border-ov-line-strong hover:bg-ov-s3"
                         }`}
                       >
                         <span className="flex w-full items-center justify-between gap-2">

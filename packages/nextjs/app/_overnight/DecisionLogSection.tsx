@@ -72,7 +72,7 @@ function Proofs({ r, open, toggle }: { r: Rec; open: boolean; toggle: () => void
             aria-expanded={open}
             aria-controls={id}
             onClick={toggle}
-            className="inline-flex min-h-8 items-center gap-1 rounded-md border border-ov-line-strong px-2 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s2"
+            className="inline-flex min-h-8 items-center gap-1 rounded-md border border-ov-line-strong px-2 text-xs font-medium text-ov-t1 transition-colors duration-150 hover:bg-ov-s3"
           >
             {open ? (
               "Hide extra proofs"
@@ -309,7 +309,11 @@ export function DecisionLogSection({
       <SectionHeader
         id="log"
         title="HCS audit log"
-        lede="The newest decisions and executions published to Hedera Consensus Service; the topic link holds the full history. Runs are grouped, and retries that stopped before submitting and cleanup entries are folded away, never removed."
+        lede={
+          "The newest decisions and executions published to Hedera Consensus Service" +
+          (s.topic ? "; the topic link holds the full history." : ".") +
+          " Runs are grouped, and retries that stopped before submitting and cleanup entries are folded away, never removed."
+        }
         aside={
           s.topic && (
             <>

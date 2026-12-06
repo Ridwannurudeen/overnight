@@ -209,7 +209,7 @@ export function HeroSection({
                 <div>
                   <p className="font-display text-base font-semibold text-ov-t1">One run, two readers</p>
                   <p className="mt-0.5 text-[13px] leading-5 text-ov-t3">
-                    Same lenders, minutes apart, read from the HCS audit log. Only the agent reads the written notices.
+                    Both borrows come from one run in the HCS audit log. Only the agent reads the written notices.
                   </p>
                 </div>
                 <Pill tone="info" className="shrink-0">
