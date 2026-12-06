@@ -1677,3 +1677,77 @@ claimed in this checkpoint; its actual transactions and results follow below
 after execution. The owner assigned video/presentation and submission prefill
 to Claude; Codex retains the authorized build, live testnet runs and scoped
 deployment. Final submission still requires the owner's explicit yes.
+
+
+## Task 10 first live attempt and explicit closure attempts
+
+Run `7b909fd6-aad7-48ac-87a3-5b4e45a448ac` is incomplete. Its original start was 1796543940, margin time 1796544540 and inflow horizon 1796545680. Both original loans opened and payroll transfers confirmed, but the margin schedule missed its required notice window. There was no liquidation or successful terminal proof. Two explicit closure attempts also stopped before repayment signing. The cumulative inventory below includes those attempts, without double counting reused receipts.
+
+The corrected public helper independently checked canonical financial receipts, the ENS notice at its receipt block through the universal resolver, and each physical HCS message mapping. This inventory does not independently certify action labels or a successful run.
+
+| Financial phase | Transaction | Fee in tinybar |
+| --- | --- | ---: |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/reset/cash/agent` | [0xa5ec3d0ba994e2ff3532a394e5d954dd74acc9e2b1e5eaf24d8356d871c59220](https://hashscan.io/testnet/transaction/0xa5ec3d0ba994e2ff3532a394e5d954dd74acc9e2b1e5eaf24d8356d871c59220) | 6454000 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/feed-anchor` | [0xcbb8de947acff19ef05721539f4416b9b0759c839fb89d4fe6a223e18a4e19ed](https://hashscan.io/testnet/transaction/0xcbb8de947acff19ef05721539f4416b9b0759c839fb89d4fe6a223e18a4e19ed) | 5279575 |
+| `market/decision/bot/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fbot-open/hold` | [0x0e0151da2feb0b9341b2f2beb7e04723dc834d7705378bfe425be379d2a9c6d2](https://hashscan.io/testnet/transaction/0x0e0151da2feb0b9341b2f2beb7e04723dc834d7705378bfe425be379d2a9c6d2) | 72483075 |
+| `market/decision/bot/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fbot-open/request` | [0xbde172ba378ebd7691d40d391cec3e0bf264a1baa6ad4483ced92a4388731f25](https://hashscan.io/testnet/transaction/0xbde172ba378ebd7691d40d391cec3e0bf264a1baa6ad4483ced92a4388731f25) | 68844300 |
+| `market/decision/bot/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fbot-open/settle/lender-approve/0` | [0xc13b5b99b9507d9350fab675351c302c0dbd717d6b483df82f45ddf1d5c2a6bc](https://hashscan.io/testnet/transaction/0xc13b5b99b9507d9350fab675351c302c0dbd717d6b483df82f45ddf1d5c2a6bc) | 127228500 |
+| `market/decision/bot/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fbot-open/settle/fill` | [0xe0002c11b1a552ac7ca604a93eedf0bcf433bc1aff954d22d2ae887d660e579b](https://hashscan.io/testnet/transaction/0xe0002c11b1a552ac7ca604a93eedf0bcf433bc1aff954d22d2ae887d660e579b) | 87480575 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/hold/gas/0` | [0x9fedd0368ec6346e647ebcfda7d4aa013f9a4af167b7dbbb88568cd799d9acc8](https://hashscan.io/testnet/transaction/0x9fedd0368ec6346e647ebcfda7d4aa013f9a4af167b7dbbb88568cd799d9acc8) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/hold` | [0xa92253a773e86c4b7d85eced70314631d2d0dca302398fc62f420c31e2303324](https://hashscan.io/testnet/transaction/0xa92253a773e86c4b7d85eced70314631d2d0dca302398fc62f420c31e2303324) | 69490575 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/request/gas/0` | [0x0ad3f5b7b7e4252798f45a6d133c8c761ad820e1484430a0ee515e6a4f6ae9c2](https://hashscan.io/testnet/transaction/0x0ad3f5b7b7e4252798f45a6d133c8c761ad820e1484430a0ee515e6a4f6ae9c2) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/request` | [0x9a35113c0c20d26a4b63d3c031cf86d4949c04407f37974e83c4dc117a67b268](https://hashscan.io/testnet/transaction/0x9a35113c0c20d26a4b63d3c031cf86d4949c04407f37974e83c4dc117a67b268) | 68844300 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/settle/lender-approve/0` | [0xf7593cc86afad8aaeab4dcfec2e00dd63912a7a1b9855abc21428037a83170ec](https://hashscan.io/testnet/transaction/0xf7593cc86afad8aaeab4dcfec2e00dd63912a7a1b9855abc21428037a83170ec) | 127228500 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/settle/fill/gas/0` | [0xe55c14166c25ad874b39dc6affaae8e1c68f649652e30157238d30164cdd8991](https://hashscan.io/testnet/transaction/0xe55c14166c25ad874b39dc6affaae8e1c68f649652e30157238d30164cdd8991) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent-open/settle/fill` | [0x6af0b823ce1fc27485a334aeebecfab214d00554aeba3b6d1c4863753617b06c](https://hashscan.io/testnet/transaction/0x6af0b823ce1fc27485a334aeebecfab214d00554aeba3b6d1c4863753617b06c) | 87480575 |
+| `market/payable/bot/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fbot%2Fpay-payroll/pay` | [0xb75e4cb535cb4c75bea82f77e2c3399e00990a82dc799e03e9d5291e1e48411f](https://hashscan.io/testnet/transaction/0xb75e4cb535cb4c75bea82f77e2c3399e00990a82dc799e03e9d5291e1e48411f) | 6454000 |
+| `market/payable/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fagent%2Fpay-payroll/pay` | [0x0ef124ece249a2b568f11c024f3cc2a19e70ed0f8a668c765e8bba1db29cd05b](https://hashscan.io/testnet/transaction/0x0ef124ece249a2b568f11c024f3cc2a19e70ed0f8a668c765e8bba1db29cd05b) | 6454000 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/close-reset/debt-funding/agent` | [0xd911596b737660bb2e3d84579d8e190dedd7a089161180c727acec736658a7a9](https://hashscan.io/testnet/transaction/0xd911596b737660bb2e3d84579d8e190dedd7a089161180c727acec736658a7a9) | 6454000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent/approve-repayment/0/gas/0` | [0x1ffa6d45e0d3b645884f03a2fddc4ea1fb454be06d7a775e3ccdb13c9c08358f](https://hashscan.io/testnet/transaction/0x1ffa6d45e0d3b645884f03a2fddc4ea1fb454be06d7a775e3ccdb13c9c08358f) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent/approve-repayment/0` | [0x663186ac0c6d441ee7b0e17dbbd13b5f53f6fa7dd7971e27353a5ac00cf84908](https://hashscan.io/testnet/transaction/0x663186ac0c6d441ee7b0e17dbbd13b5f53f6fa7dd7971e27353a5ac00cf84908) | 127228500 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent/repay/gas/0` | [0xddeb63aef73d2d25dbc0aac9ceb4b9a59ee2f7aed5e243a61aeec78d734bb02c](https://hashscan.io/testnet/transaction/0xddeb63aef73d2d25dbc0aac9ceb4b9a59ee2f7aed5e243a61aeec78d734bb02c) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent%2Fretry-1/approve-repayment/0/gas/0` | [0x8c106f0ef018b929f56a2244f331c7c9a0fae319f8e1bc8752b50eae6c2ac3e1](https://hashscan.io/testnet/transaction/0x8c106f0ef018b929f56a2244f331c7c9a0fae319f8e1bc8752b50eae6c2ac3e1) | 3675000 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent%2Fretry-1/approve-repayment/0` | [0xeee6a67a7a1d74415b0898996a695a28481bf76b5a845072572b520e9ba30031](https://hashscan.io/testnet/transaction/0xeee6a67a7a1d74415b0898996a695a28481bf76b5a845072572b520e9ba30031) | 127228500 |
+| `market/decision/agent/7b909fd6-aad7-48ac-87a3-5b4e45a448ac%2Fclose-reset%2Frepay%2Fagent%2Fretry-1/repay/gas/0` | [0x8e14f17826da8c82a22200eee8242c7907397d726bb93a1379b3a59afa87db85](https://hashscan.io/testnet/transaction/0x8e14f17826da8c82a22200eee8242c7907397d726bb93a1379b3a59afa87db85) | 3675000 |
+
+| HCS phase | Transaction | Fee in tinybar |
+| --- | --- | ---: |
+| `topic` (earlier topic creation, reused) | [0.0.11751425@1796517256.768210746](https://hashscan.io/testnet/transaction/0.0.11751425-1796517256-768210746) | 38919843 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/bot-open/decision` | [0.0.11751425@1796544134.100939644](https://hashscan.io/testnet/transaction/0.0.11751425-1796544134-100939644) | 967433 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/bot-open/outcome/0` | [0.0.11751425@1796544237.383293817](https://hashscan.io/testnet/transaction/0.0.11751425-1796544237-383293817) | 1533633 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/agent-open/decision` | [0.0.11751425@1796544310.426787059](https://hashscan.io/testnet/transaction/0.0.11751425-1796544310-426787059) | 992597 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/agent-open/outcome/0` | [0.0.11751425@1796544451.074291735](https://hashscan.io/testnet/transaction/0.0.11751425-1796544451-074291735) | 1434373 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/agent-open/outcome/0` | [0.0.11751425@1796544452.527136449](https://hashscan.io/testnet/transaction/0.0.11751425-1796544452-527136449) | 1434373 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/agent-open/outcome/0` | [0.0.11751425@1796544454.457859752](https://hashscan.io/testnet/transaction/0.0.11751425-1796544454-457859752) | 466939 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/bot/pay-payroll/confirmed` | [0.0.11751425@1796544506.423956065](https://hashscan.io/testnet/transaction/0.0.11751425-1796544506-423956065) | 1003781 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/agent/pay-payroll/confirmed` | [0.0.11751425@1796544550.122656066](https://hashscan.io/testnet/transaction/0.0.11751425-1796544550-122656066) | 1009373 |
+| `7b909fd6-aad7-48ac-87a3-5b4e45a448ac/bot/schedule-margin/failed/0` | [0.0.11751425@1796544614.973218771](https://hashscan.io/testnet/transaction/0.0.11751425-1796544614-973218771) | 933880 |
+
+Alpha notice: [0x1ae3e85d2f0718cdda2e4bbb3e72b60009ce375bba7d0cd05fd52cd07a58e6f0](https://sepolia.etherscan.io/tx/0x1ae3e85d2f0718cdda2e4bbb3e72b60009ce375bba7d0cd05fd52cd07a58e6f0), fee 406240294488 wei on Sepolia. Hedera fees for these 22 financial transactions and nine new native messages total 1030134357 tinybar (10.30134357 HBAR). The reused topic creation is excluded from that total. Native gas funding value totals 5064527130000000000 wei (5.06452713 HBAR), separately from fees.
+
+The actual real model replies were calm `msg_011Chk7qF7pibsUwsKRbEnUR` and Alpha `msg_011Chk7xjNdsdf3kfF4GJNFG`, served as claude-opus-5-5, with confidence 9300 and 9000 respectively and no fallback. Alpha identified the original 8000 bps threshold and absolute effective time. Neither model output nor a missed run is reported as a successful trap.
+
+### Fee quote repair and local test incident
+
+A read-only probe proved the repayment gas estimate rose between deficit funding and signing. The final balance guard blocked the unsigned transaction. The repair carries one gas limit and gas price through funding, fresh simulation and signing; operator top-ups receive their own quote. [Independent review](reviews/task10-fee-quote-review.md).
+
+During regression development, an unbound mock store reached the default persistence path and overwrote the local market journal at approximately 08:47 UTC on 6 December. Metadata showed a 130-byte file. Root stopped the full suite and all live operations, reported the mistake to the owner, and requested restoration of only that journal from OneDrive version history. Other journals remain in place. The fixture now uses in-memory persistence, and both new tests prohibit external RPC. The corrected full web suite passed 336 tests with zero failures or skips in 86862.7909 ms; the journal metadata remained unchanged at 130 bytes and the original overwrite timestamp. Live recovery remains suspended pending restoration and verification.
+
+Root final gates for the approved fee repair passed: 336 web tests, 59 ENS
+tests, both package typechecks, strict lint on all seven changed TypeScript
+files, 142 contract tests with the existing Hedera-only skip, and the production
+build with eight generated pages and completed traces. Both original deployment
+bytecode pins still match. The temporary Forge gate folder was removed.
+
+The first repeat ENS run accidentally used latest fork block 12281302 and
+lost its local Anvil connection after a database/connection-reset diagnostic;
+that run failed and is retained in the local log. The unchanged ENS suite then
+passed all 59 tests at the approved fixed block 12280273 in 254875.3078 ms.
+Guest process lookup returned no Anvil and no Windows launcher remained.
+No Windows security settings changed and no fork test ran on the VPS.
+
+Root independently reproduced the approved seven-file source-set digest
+`f5074dfefe73312cf375a0a7fd0677d4c99b14f81435fa25035345e3f1389104`.
+These checks verify source. They do not restore the damaged local journal or
+complete either the original failed-run closure or the two required fresh
+successful trap runs.

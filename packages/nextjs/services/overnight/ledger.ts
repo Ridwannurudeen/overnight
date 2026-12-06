@@ -3,7 +3,7 @@ import { billPriceFeedArtifact, overnightRepoArtifact } from "../repo/artifacts"
 import { type Operator, getOperator, getPublicClient } from "../repo/clients";
 import { GAS_CREATE_HOLD, PARTITION } from "../repo/constants";
 import { entityId } from "../repo/mirror";
-import { type SendOutcome, sendTransaction, withReadRetry, withTxLock } from "../repo/rpc";
+import { type FeeQuote, type SendOutcome, sendTransaction, withReadRetry, withTxLock } from "../repo/rpc";
 import { deployContract, execute } from "../repo/tx";
 import { overnightRepoAbi } from "./abi";
 import type { LenderDecision } from "./lender";
@@ -57,7 +57,7 @@ export interface Ledger {
     account?: Address,
   ): Promise<unknown>;
   predictHold(borrower: Address, bill: Address, hold: Hold): Promise<bigint>;
-  send(command: Command, checkpoint: (hash: Hex) => void): Promise<Receipt>;
+  send(command: Command, checkpoint: (hash: Hex) => void, fees?: FeeQuote): Promise<Receipt>;
   receipt(hash: Hex): Promise<Receipt>;
   deployment(hash: Hex): Promise<DeploymentProof>;
   entity(kind: "accounts" | "contracts", address: Address): Promise<string | null>;
@@ -68,7 +68,7 @@ export type Context = {
   store: Store;
   ledger?: Ledger;
   persist?: (store: Store) => void;
-  beforeSend?: (id: string, command: Command) => Promise<void>;
+  beforeSend?: (id: string, command: Command) => Promise<FeeQuote | void>;
   beforeSign?: (address: Address, required: bigint) => Promise<void>;
 };
 export function loadContext(file?: string, deskFile?: string, mode: "shared" | "handoff" = "shared"): Context {
@@ -186,7 +186,7 @@ export function getLedger(ctx: Context): Ledger {
       const r = await withReadRetry(() => client.getTransactionReceipt({ hash }));
       return { hash: r.transactionHash, status: r.status, logs: r.logs, contractAddress: r.contractAddress };
     },
-    send: async (command, checkpoint) => {
+    send: async (command, checkpoint, fees) => {
       await requireTestnetGo();
       if (!isAddressEqual(ctx.operator.account.address, ctx.desk.operator))
         throw new Error("Operator and desk disagree.");
@@ -196,7 +196,7 @@ export function getLedger(ctx: Context): Ledger {
         throw new Error("The stored signer does not match its address.");
       const account = checkpointSigner(signer, checkpoint, ctx.beforeSign);
       if (command.kind === "fund")
-        return withTxLock(() => sendTransaction({ account, to: command.to, data: "0x", value: command.value }));
+        return withTxLock(() => sendTransaction({ account, to: command.to, data: "0x", value: command.value, fees }));
       const result =
         command.kind === "deploy"
           ? await deployContract({
@@ -213,6 +213,7 @@ export function getLedger(ctx: Context): Ledger {
               functionName: command.functionName,
               args: command.args,
               gas: command.gas,
+              fees,
               log: false,
             });
       if (!result.ok) {
@@ -281,13 +282,16 @@ export async function transact(ctx: Context, ledger: Ledger, id: string, command
   for (const [other, attempts] of Object.entries(ctx.store.transactions)) {
     if (other !== id && attempts.at(-1)?.state === "signed") await recorded(ctx, ledger, other);
   }
-  await ctx.beforeSend?.(id, command);
+  const fees = await ctx.beforeSend?.(id, command);
   let receipt: Receipt;
   try {
-    receipt = await ledger.send(command, hash =>
-      put(ctx, () => {
-        (ctx.store.transactions[id] ??= []).push({ hash, state: "signed" });
-      }),
+    receipt = await ledger.send(
+      command,
+      hash =>
+        put(ctx, () => {
+          (ctx.store.transactions[id] ??= []).push({ hash, state: "signed" });
+        }),
+      fees ?? undefined,
     );
   } catch (error) {
     const attempt = ctx.store.transactions[id]?.at(-1);

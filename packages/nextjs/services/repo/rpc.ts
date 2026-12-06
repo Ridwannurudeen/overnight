@@ -36,6 +36,7 @@ export function withTxLock<T>(run: () => Promise<T>): Promise<T> {
   return next;
 }
 
+export type FeeQuote = { gas: bigint; gasPrice: bigint };
 export type SendRequest = {
   account: PrivateKeyAccount;
   to?: Address;
@@ -43,6 +44,7 @@ export type SendRequest = {
   value?: bigint;
   /** Fixed gas limit; otherwise the estimate plus a margin. */
   gas?: bigint;
+  fees?: FeeQuote;
   checkpoint?: (hash: Hex, nonce: number) => void;
 };
 
@@ -62,6 +64,7 @@ export async function sendTransaction(request: SendRequest): Promise<SendOutcome
   const wallet = getWalletClient(request.account);
 
   const gas =
+    request.fees?.gas ??
     request.gas ??
     (await withReadRetry(async () => {
       const estimate = await publicClient.estimateGas({
@@ -75,7 +78,7 @@ export async function sendTransaction(request: SendRequest): Promise<SendOutcome
   const [nonce, gasPrice] = await withReadRetry(() =>
     Promise.all([
       publicClient.getTransactionCount({ address: request.account.address, blockTag: "pending" }),
-      publicClient.getGasPrice(),
+      request.fees ? Promise.resolve(request.fees.gasPrice) : publicClient.getGasPrice(),
     ]),
   );
 

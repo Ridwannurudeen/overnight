@@ -538,12 +538,10 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
       headChecks++;
       return !conflicted && h === hash(Number(n));
     },
-    cost: async (cmd: Command) =>
-      cmd.kind === "fund"
-        ? cmd.value + 2n
-        : cmd.kind === "call" && cmd.signer === "agent" && cmd.functionName === "approve"
-          ? 150n
-          : 2n,
+    quote: async (cmd: Command) => ({
+      gas: cmd.kind === "call" && cmd.signer === "agent" && cmd.functionName === "approve" ? 150n : 2n,
+      gasPrice: 1n,
+    }),
     balance: async (who: Address) => (who === agent ? nativeAgent.balance : 10n ** 18n),
   };
   const deps = {
@@ -927,7 +925,7 @@ async function expiredSliceFixture() {
       };
     },
     balance: async () => 10n ** 18n,
-    cost: async () => 2n,
+    quote: async () => ({ gas: 2n, gasPrice: 1n }),
   };
   const deps = {
     state,
@@ -1765,7 +1763,7 @@ test("market deployment and selected accounts resume without duplicate funding, 
   const gasNetwork = {
     ...net,
     balance: async (a: Address, b: bigint) => (a === who && b !== 110n ? 0n : 1000n),
-    cost: async () => 100n,
+    quote: async () => ({ gas: 100n, gasPrice: 1n }),
   };
   budget[phase + "/gas/0"] = { address: who, required: "100", amount: "100" };
   const command = f.commands.find(c => c.kind === "call" && c.functionName === "publishTerms" && c.signer === "gamma")!;
@@ -1841,7 +1839,7 @@ test("the optional association uses the role's own canonical funding block withi
     canonical: async (n: bigint, h: Hex) => h === hash(Number(n)),
     head: async (n = 124n) => ({ number: n, hash: hash(Number(n)), timestamp: 1000n }),
     balance: async () => 0n,
-    cost: async () => 0n,
+    quote: async () => ({ gas: 0n, gasPrice: 1n }),
   };
   const check = () => readOriginalAssociation(f.ctx, net, "alpha", address, "fund");
   assert.equal(await check(), true);

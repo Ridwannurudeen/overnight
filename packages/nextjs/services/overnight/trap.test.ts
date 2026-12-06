@@ -1,15 +1,16 @@
 import { billAbi, cashAbi } from "../repo/abi";
 import { getPublicClient } from "../repo/clients";
+import { sendTransaction } from "../repo/rpc";
 import type { AssessmentClient } from "./assess";
 import { createAudit } from "./audit";
 import { digest, evidenceJson } from "./audit-wire";
 import { fakeHcs } from "./fakeAudit";
 import { createFakeScenario } from "./fakeMarket";
-import { type Command, type Context, type Ledger, checkpointSigner } from "./ledger";
+import { type Command, type Context, type Ledger, checkpointSigner, getLedger, transact } from "./ledger";
 import { DEMO, roles } from "./params";
 import { createScenarioState } from "./run-state";
 import { runTrap } from "./scenario";
-import { type SliceNetwork, gasFundedContext } from "./slice";
+import { type SliceNetwork, gasFundedContext, sliceNetwork } from "./slice";
 import { loadStore } from "./store";
 import {
   applyResetEffect,
@@ -265,7 +266,7 @@ test("a nested operator gas top-up retains its own signer guard before the parti
   const network: SliceNetwork = {
     head: async () => ({ number: 10n, timestamp: 1000n, hash: blockHash }),
     balance: async address => (address === borrower.address ? actorBalance : 1000000n),
-    cost: async () => 100n,
+    quote: async () => ({ gas: 100n, gasPrice: 1n }),
     canonical: async () => true,
     proof: async hash => ({
       hash,
@@ -315,6 +316,122 @@ test("a nested operator gas top-up retains its own signer guard before the parti
   assert.equal(actorBalance, 100n);
   assert.equal(relays, 1);
   assert.equal(signatures, 1);
+});
+
+test("the funded gas estimate is reused when a time-dependent repayment is prepared", async t => {
+  const account = privateKeyToAccount(generatePrivateKey()),
+    client = getPublicClient();
+  let estimates = 0,
+    prices = 0;
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const request = JSON.parse(String(init?.body)) as { id: number; method: string };
+    if (request.method === "eth_chainId") return Response.json({ jsonrpc: "2.0", id: request.id, result: "0x128" });
+    throw Error("No external RPC permitted.");
+  });
+  t.mock.method(client, "estimateGas", async () => (++estimates === 1 ? 100n : 200n));
+  t.mock.method(client, "getGasPrice", async () => (++prices === 1 ? 1n : 2n));
+  t.mock.method(client, "getTransactionCount", async () => 0);
+  const command: Command = {
+    kind: "call",
+    signer: "agent",
+    to: account.address,
+    abi: cashAbi,
+    functionName: "transfer",
+    args: [account.address, 1n],
+  };
+  const fees = await sliceNetwork(client).quote(command, account.address),
+    funded = fees.gas * fees.gasPrice;
+  const sentinel = new Error("Stopped before signing");
+  let checked = false;
+  const probe = {
+    ...account,
+    async signTransaction(tx: { gas: bigint; gasPrice: bigint }) {
+      assert(tx.gas * tx.gasPrice <= funded, "The prepared transaction must fit the funded quote.");
+      checked = true;
+      throw sentinel;
+    },
+  } as typeof account;
+  await assert.rejects(
+    sendTransaction({ account: probe, to: command.to, data: "0x", fees }),
+    error => error === sentinel,
+  );
+  assert(checked);
+  assert.equal(estimates, 1);
+  assert.equal(prices, 1);
+  assert.deepEqual(fees, { gas: 125n, gasPrice: 1n });
+});
+
+test("funded fee terms reach the signed call and a fresh simulation refusal still prevents signing", async t => {
+  const originalGo = process.env.OVERNIGHT_TESTNET_GO;
+  process.env.OVERNIGHT_TESTNET_GO = "yes";
+  t.after(() => {
+    if (originalGo === undefined) delete process.env.OVERNIGHT_TESTNET_GO;
+    else process.env.OVERNIGHT_TESTNET_GO = originalGo;
+  });
+  const account = privateKeyToAccount(generatePrivateKey()),
+    client = getPublicClient();
+  const fees = { gas: 125000n, gasPrice: 1840000000000n };
+  let submitted: Hex | undefined,
+    relays = 0,
+    refused = false;
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const request = JSON.parse(String(init?.body)) as { id: number; method: string };
+    if (request.method === "eth_chainId") return Response.json({ jsonrpc: "2.0", id: request.id, result: "0x128" });
+    throw Error("No external RPC permitted.");
+  });
+  t.mock.method(client, "getChainId", async () => 296);
+  t.mock.method(client, "call", async ({ gas }: { gas: bigint }) => {
+    assert.equal(gas, fees.gas);
+    if (refused) throw Error("execution reverted");
+    return { data: "0x" };
+  });
+  t.mock.method(client, "estimateGas", async () => {
+    throw Error("Must reuse funded gas.");
+  });
+  t.mock.method(client, "getGasPrice", async () => {
+    throw Error("Must reuse funded gas price.");
+  });
+  t.mock.method(client, "getTransactionCount", async () => 7);
+  t.mock.method(client, "sendRawTransaction", async ({ serializedTransaction }: { serializedTransaction: Hex }) => {
+    const tx = parseTransaction(serializedTransaction);
+    assert.equal(tx.gas, fees.gas);
+    assert.equal(tx.gasPrice, fees.gasPrice);
+    assert.equal(tx.nonce, 7);
+    relays++;
+    submitted = keccak256(serializedTransaction);
+    return submitted;
+  });
+  t.mock.method(
+    client,
+    "waitForTransactionReceipt",
+    async () => ({ transactionHash: submitted!, status: "success", logs: [] }) as never,
+  );
+  const context = {
+    operator: { account, accountId: "0.0.2" },
+    desk: { operator: account.address },
+    store: { transactions: {} },
+    persist: () => {},
+    beforeSend: async () => fees,
+    beforeSign: async (_address: Address, required: bigint) => {
+      assert.equal(required, fees.gas * fees.gasPrice);
+    },
+  } as unknown as Context;
+  const command: Command = {
+    kind: "call",
+    signer: "operator",
+    to: account.address,
+    abi: cashAbi,
+    functionName: "transfer",
+    args: [account.address, 1n],
+  };
+  const ledger = getLedger(context);
+  context.ledger = ledger;
+  await transact(context, ledger, "funded-call", command);
+  assert.equal(relays, 1);
+  refused = true;
+  await assert.rejects(transact(context, ledger, "refused-call", command), /Reverted/);
+  assert.equal(relays, 1);
+  assert.equal(context.store.transactions["refused-call"], undefined);
 });
 
 test("failed closure recovers its original lost HCS acknowledgement before strict readback and never sends it twice", async () => {

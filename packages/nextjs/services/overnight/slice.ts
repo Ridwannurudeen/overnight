@@ -1,7 +1,7 @@
 import { billAbi, cashAbi, feedAbi } from "../repo/abi";
 import { getPublicClient } from "../repo/clients";
 import { GAS_ESTIMATE_MARGIN_PERCENT, GAS_HTS_TRANSFER, PARTITION } from "../repo/constants";
-import { withReadRetry } from "../repo/rpc";
+import { type FeeQuote, withReadRetry } from "../repo/rpc";
 import { overnightRepoAbi } from "./abi";
 import { completedRemainder } from "./accounts";
 import { type AuditAttempt, evidenceJson } from "./audit";
@@ -36,7 +36,7 @@ export type SliceNetwork = {
   proof(hash: Hex): Promise<Proof>;
   canonical(number: bigint, hash: Hex): Promise<boolean>;
   balance(address: Address, block: bigint): Promise<bigint>;
-  cost(command: Command, signer: Address): Promise<bigint>;
+  quote(command: Command, signer: Address): Promise<FeeQuote>;
 };
 const hash32 = (v: unknown): v is Hex => typeof v === "string" && /^0x[\da-f]{64}$/i.test(v);
 export function sliceNetwork(client = getPublicClient()): SliceNetwork {
@@ -85,7 +85,7 @@ export function sliceNetwork(client = getPublicClient()): SliceNetwork {
       return hash32(hash) && b.number === number && b.hash === hash;
     },
     balance: (address, blockNumber) => withReadRetry(() => client.getBalance({ address, blockNumber })),
-    async cost(command, signer) {
+    async quote(command, signer) {
       if (command.kind === "deploy") throw Error("A slice cannot deploy contracts.");
       const data =
         command.kind === "fund"
@@ -98,7 +98,7 @@ export function sliceNetwork(client = getPublicClient()): SliceNetwork {
           : ((await withReadRetry(() => client.estimateGas({ account: signer, to: command.to, data, value }))) *
               GAS_ESTIMATE_MARGIN_PERCENT) /
             100n;
-      return gas * (await withReadRetry(() => client.getGasPrice())) + value;
+      return { gas, gasPrice: await withReadRetry(() => client.getGasPrice()) };
     },
   };
 }
@@ -123,7 +123,8 @@ export function gasFundedContext(
   // Funding is a separate journaled operator send. Complete it before entering the borrower's signing lock.
   live.beforeSend = async (id, command) => {
     const signer = command.signer === "operator" ? operator : roleAccount(ctx, command.signer).address;
-    const needed = await network.cost(command, signer),
+    const fees = await network.quote(command, signer),
+      needed = fees.gas * fees.gasPrice + (command.kind === "fund" ? command.value : 0n),
       head = await ledger.block();
     const budget = gas(),
       prefix = id + "/gas/";
@@ -137,7 +138,7 @@ export function gasFundedContext(
       }
     }
     const balance = await network.balance(signer, head.number);
-    if (balance >= needed) return;
+    if (balance >= needed) return fees;
     if (command.signer === "operator") throw Error("The operator cannot cover the transaction gas and value.");
     if (!fundingRoles.includes(command.signer)) throw Error("Unexpected gas funding recipient.");
     const deficit = needed - balance,
@@ -147,16 +148,18 @@ export function gasFundedContext(
       ),
       key = existing?.[0] ?? prefix + prior.length;
     const funding: Command = { kind: "fund", signer: "operator", to: signer, value: deficit };
-    if ((await network.balance(operator, head.number)) < (await network.cost(funding, operator)))
+    const fundingFees = await network.quote(funding, operator);
+    if ((await network.balance(operator, head.number)) < fundingFees.gas * fundingFees.gasPrice + deficit)
       throw Error("The operator cannot cover the verified HBAR deficit and transfer gas.");
     if (!existing)
       put(ctx, () => {
         budget[key] = { address: signer, required: String(needed), amount: String(deficit) };
       });
-    const r = await transact(fundingContext, fundingLedger, key, funding);
+    const r = await transact({ ...fundingContext, beforeSend: async () => fundingFees }, fundingLedger, key, funding);
     const p = await confirmed(network, r.hash, operator, signer, "0x", deficit);
     if ((await network.balance(signer, p.block)) < needed) throw Error("The funded balance cannot cover this step.");
     await unchanged(network, p);
+    return fees;
   };
   return live;
 }

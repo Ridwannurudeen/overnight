@@ -1681,9 +1681,10 @@ export async function executeTrap(
           save();
         }
       }
-      await fundedBefore?.(id, command);
+      const fees = await fundedBefore?.(id, command);
       await verifyTrapSigningBoundary(live, current, command, network, save);
       preparedCommand = command;
+      return fees;
     };
     live.beforeSign = async (signer, required) => {
       await fundedSign?.(signer, required);

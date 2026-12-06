@@ -3,7 +3,7 @@
 import { GateError, type GateProof, gateTransaction } from "../overnight/gate";
 import { logActivity } from "./desk";
 import { decodeFailure } from "./errors";
-import { type SendOutcome, sendTransaction, simulate, withTxLock } from "./rpc";
+import { type FeeQuote, type SendOutcome, sendTransaction, simulate, withTxLock } from "./rpc";
 import { type Abi, type Address, type Hex, encodeDeployData, encodeFunctionData } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 
@@ -21,6 +21,7 @@ type CallSpec = {
   functionName: string;
   args: readonly unknown[];
   gas?: bigint;
+  fees?: FeeQuote;
   value?: bigint;
   /** Record the action in the log. Setup records its own, coarser, entries. */
   log?: boolean;
@@ -62,7 +63,7 @@ export function execute(spec: CallSpec): Promise<Executed> {
           abi: spec.abi,
           functionName: spec.functionName,
           args: spec.args,
-          gas: spec.gas,
+          gas: spec.fees?.gas ?? spec.gas,
           value: spec.value,
         });
         if (!simulation.ok && !spec.sendRefusal) {
@@ -76,6 +77,7 @@ export function execute(spec: CallSpec): Promise<Executed> {
             to: spec.to,
             data: encodeFunctionData({ abi: spec.abi, functionName: spec.functionName, args: spec.args }),
             gas: spec.gas,
+            fees: spec.fees,
             value: spec.value,
             checkpoint,
           });
