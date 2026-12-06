@@ -1397,3 +1397,65 @@ original run's native audit charged fees total0.46250932HBAR, excluding its
 original EVM feed anchor fee. There is still no loan, inflow or repayment from
 this archived run. The next normal invocation may create a distinct verified
 successor intent and original clock; it must actually borrow and repay.
+
+## Task 8b complete: real ENS-discovered borrowing, HCS and early repayment
+
+The fresh successor run `20726fd9-035b-4f29-a7e6-711cbc84edb7` completed on b7ed742.
+The normal shared ENS directory supplied beta.overnight.eth; the actual policy
+selected it using the retained real calibrated notice assessment. The signing
+lender accepted its own name's terms. No hardcoded live offer, hand-built
+request, new starter setup or fresh model-call claim replaces that path.
+
+Root independently verified every canonical financial receipt, all physical
+HCS IDs and public message identities, and the historical repayment block.
+Loan1 borrowed950000cents against10 bills at485bps with
+a9900bps floor and28 synthetic days. The loan opened at
+1796529231 and was repaid at1796529350, 119seconds later. Actual paid
+interest was127cents. This is early repayment, not the thirty-day
+fixture's3839cent cost. The operator's real cash inflow was1000000cents.
+
+At repayment block43989423, hash `0x10b8736312419769e50725db2c320a2677b01641635854e9cca2687c062efbb9`,
+outstanding principal is0, free bills11, held bills0, and agent cash
+1009873cents. That still covers the unpaid950000cent payroll and10000cent
+buffer. The original abandoned run remains separate and unchanged.
+
+### Confirmed financial effects
+
+| Phase | Receipt | Block | Charged fee, tinybar |
+| --- | --- | --- | --- |
+| feed-anchor | [success](https://hashscan.io/testnet/transaction/0xa57a744e9b3da9acc7f5dec24cdff23647c05ef6c8fdc870c19154220b16a70e) | 43989313 | 4977885 |
+| slice-open/hold | [success](https://hashscan.io/testnet/transaction/0x83fcfc85405934e0d1952ca7a83a06aad68e56e99087117b3a8a27425b1ee345) | 43989347 | 68341185 |
+| slice-open/request | [success](https://hashscan.io/testnet/transaction/0x936cbb1ae148fde42c2a82b92983c2e5b9cf90349c57023d0fe889ef7793863d) | 43989354 | 64910340 |
+| slice-open/settle/lender-approve/0 | [success](https://hashscan.io/testnet/transaction/0xed89ff6e1219c95e115f1c0fbed141807a6344bbadce8e5487b7e932c6da6716) | 43989360 | 119958300 |
+| slice-open/settle/fill | [success](https://hashscan.io/testnet/transaction/0x1a1e999d7b1e1105a63adf0f73d6e013f51caa702908065f7df867c03909d991) | 43989368 | 82481685 |
+| agent/operator-inflow | [success](https://hashscan.io/testnet/transaction/0x296d47659d47c801fe37768e55e0d45dcb42d157793e6a792c432293b9abf07e) | 43989386 | 6085200 |
+| slice-repay/approve-repayment/0 | [success](https://hashscan.io/testnet/transaction/0xb80d144ff74c2fa2edd91732bd8d010fb0ce9d95c38ee3afa7141df90f014854) | 43989417 | 119958300 |
+| slice-repay/repay | [success](https://hashscan.io/testnet/transaction/0xee4fdc62c5ed04eccd57dc97a46dae7eb336115ecfe6864841c04267cf4eede3) | 43989423 | 36541230 |
+
+### Confirmed HCS messages
+
+The existing topic0.0.11754099 is reused. Its original creation receipt is
+retained in the CLI evidence but is not a new transaction or fee for this run.
+
+| Phase | Native receipt | Public message | Charged fee, tinybar |
+| --- | --- | --- | --- |
+| slice-open/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796529148-614465901) | [sequence 10](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/10) | 817435 |
+| slice-open/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796529233-314139480) | [sequence 11](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/11) | 1351352 |
+| agent/operator-inflow/confirmed | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796529274-827206102) | [sequence 12](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/12) | 861155 |
+| slice-repay/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796529297-302948471) | [sequence 13](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/13) | 751192 |
+| slice-repay/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796529357-774918662) | [sequence 14](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/14) | 935347 |
+
+Eight new EVM financial transactions and five new native HCS transactions all
+succeeded. Mirror's charged fees are5.03254125HBAR for the financial
+transactions and0.04716481HBAR for these HCS messages, total
+**5.07970606HBAR** across the actual payers. All eight financial fee
+lookups returned measured metadata; none is silently treated as zero.
+
+A subsequent guarded completed replay returned exactly the same run, clock,
+terminal, eight financial hashes and physical HCS identities. Independent
+latest and pending EVM nonce checks for all three senders found no extra
+transaction, and the public topic's latest sequence remained14. No extra
+loan, inflow, financial approval or audit submission occurred. The root public
+checker decoded all14 historical topic records, including the earlier run and
+closure. Task8b is complete; Task9 remainder may now require and authenticate
+this original repayment proof before new account or ENS effects.

@@ -430,11 +430,16 @@ strict revalidation rejected quote changes across minute boundaries. The
 original immutable inflow then expired. A separately reviewed recovery patch
 aligns fresh proposals to their original term window and adds UUID-bound,
 canonical closure of an expired unopened run. Abandonment never counts as
-repayment. The real successor loan and repayment remain pending. All recovery
+repayment. The successor run has now actually borrowed and repaid through Beta,
+with independent canonical receipt, HCS, balance and completed-replay proof.
+It borrowed950000cents against10 bills for28 synthetic days and repaid early
+with127cents interest, leaving11 free bills and zero principal. All recovery
 checks are green, including 309 web tests, 53 ENS tests through the owner-requested
 WSL launcher, 142 contract tests with the existing skip and the production
 build. Both host and guest fork processes stopped. The report retains the
 original Windows policy failure and the verified WSL resolution.
+Every new financial/native transaction and measured fee is in the report.
+Task9 remainder is next.
 
 ## Task 9a: Parent and beta's name, before 8b
 
