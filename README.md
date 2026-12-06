@@ -90,7 +90,7 @@ The full live trap run (bot liquidated, agent safe) did not complete. The first 
 Use Node 24.21.0 (the version in `.nvmrc`), Yarn 3.2.3 (committed under `.yarn/releases`), Foundry 1.7.1 and `make`. The `forge` command must be the Foundry binary, not the unrelated npm package named `forge`. The verified deployment compiler is Solidity 0.8.35+commit.47b9dedd. `foundry.toml` selects Cancun but does not pin solc, so select 0.8.35 explicitly for the contract tests.
 
 ```bash
-git clone --recurse-submodules "<PUBLIC REPO URL>" overnight
+git clone --recurse-submodules https://github.com/Ridwannurudeen/overnight.git overnight
 cd overnight
 node .yarn/releases/yarn-3.2.3.cjs install --immutable --mode=skip-build
 npm --prefix packages/ens ci --include=dev --ignore-scripts
