@@ -1868,8 +1868,27 @@ It reserves debt952943 and the canonical cash baseline, verifies contiguous
 recovery nonce coverage, restricts agent calls to the bounded approval and
 repay(3), journals exact native gas deficits in the original run, and requires
 the canonical repayment event and cash movements. The first live invocation
-has started under the existing owner's testnet authorization. No success is
-claimed until its receipt proof completes.
+completed under the existing owner's testnet authorization. Agent loan3 was
+repaid for952943cents in canonical block44001054:
+[repayment](https://hashscan.io/testnet/transaction/0xe9252603e7bcd39830434b5a96a4a375554a3707ab24c6172f143ae239cf1ffa).
+The exact repay(3) calldata, sender/market, LoanRepaid(3,952943) event, repaid
+state, zero outstanding principal and exact borrower/lender token movements
+passed. Mirror reports12992754tinybar, or0.12992754HBAR, in actual fees.
+No new approval or native gas transfer was needed. The two old unknown intent
+bindings were not fabricated or reused. Original failed-run closure has now
+started through the guarded CLI; bot2, expired holds and final reset/HCS proof
+remain pending until that separate command verifies them.
+
+The fee regression now uses a unique temporary directory and a path-bound
+loadStore fixture, rather than a bare mock store and no-op persistence.
+It reloads its actual durable records from that temporary file. The existing
+injected-ledger guard and denial of unexpected RPC remain. Root's focused
+regression passed1/1, with zero skips; typechecking, targeted strict lint and
+ENS typechecking passed. Production money-path source did not change.
+Independent reviews of reconstruction, promotion, fresh repayment, test
+isolation and the future completed-trap public projection are preserved:
+[brief](prompts/task10-state-recovery.md),
+[review](reviews/task10-state-recovery-review.md).
 
 ## Task12 production hosting
 

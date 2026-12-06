@@ -433,6 +433,11 @@ test("the funded gas estimate is reused when a time-dependent repayment is prepa
 });
 
 test("funded fee terms reach the signed call and a fresh simulation refusal still prevents signing", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "overnight-funded-fees-"));
+  t.after(() => {
+    assert(resolve(folder).startsWith(resolve(tmpdir()) + sep));
+    rmSync(folder, { recursive: true, force: true });
+  });
   const originalGo = process.env.OVERNIGHT_TESTNET_GO;
   process.env.OVERNIGHT_TESTNET_GO = "yes";
   t.after(() => {
@@ -480,8 +485,7 @@ test("funded fee terms reach the signed call and a fresh simulation refusal stil
   const context = {
     operator: { account, accountId: "0.0.2" },
     desk: { operator: account.address },
-    store: { transactions: {} },
-    persist: () => {},
+    store: loadStore(join(folder, "fixture.json")),
     beforeSend: async () => fees,
     beforeSign: async (_address: Address, required: bigint) => {
       assert.equal(required, fees.gas * fees.gasPrice);
@@ -503,6 +507,7 @@ test("funded fee terms reach the signed call and a fresh simulation refusal stil
   await assert.rejects(transact(context, ledger, "refused-call", command), /Reverted/);
   assert.equal(relays, 1);
   assert.equal(context.store.transactions["refused-call"], undefined);
+  assert.deepEqual(loadStore(join(folder, "fixture.json"), "handoff").transactions, context.store.transactions);
 });
 
 test("failed closure recovers its original lost HCS acknowledgement before strict readback and never sends it twice", async () => {
