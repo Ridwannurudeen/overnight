@@ -14,6 +14,7 @@
     "register:directory": "node --import tsx scripts/register-directory.ts",
     "slice": "node --import tsx scripts/slice.ts",
     "demo": "node --import tsx scripts/demo.ts",
+    "guardian": "node --import tsx scripts/guardian.ts",
     "serve": "next start",
     "start": "next dev",
     "test": "node --import tsx --test \"services/overnight/**/*.test.ts\""

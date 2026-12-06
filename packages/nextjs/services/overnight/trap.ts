@@ -2032,7 +2032,7 @@ export async function closeFailedTrap(
   return evidence();
 }
 
-async function verifyFailedClosure(
+export async function verifyFailedClosure(
   ctx: Context,
   run: TrapRun,
   state: RunState,
