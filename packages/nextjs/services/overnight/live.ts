@@ -42,7 +42,7 @@ const reasons = {
     "A fresh slice is not possible from the current state, so the worker re-verified the latest real run on Hedera testnet. No new transaction was sent.",
   "daily-limit": "Today's live run limit is reached. This request is served from the latest verified real run.",
   "spend-floor":
-    "The testnet accounts are below their safe balance floor. This request is served from the latest verified real run.",
+    "The worker could not confirm the testnet balances are above their safe floor. This request is served from the latest verified real run.",
   incomplete: "The run stopped before its evidence was verified. The project owner will resume it.",
   unavailable: "The worker could not start a run.",
   "end-state": "The run finished, but the borrower's final position did not match the expected clean state.",
