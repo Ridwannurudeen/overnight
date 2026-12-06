@@ -32,3 +32,28 @@ uses the discovered child's namehash, so copied Beta proofs fail for Delta.
 
 This was a pinned read-only review. It did not run tests, forks or chain calls.
 The [official ENSIP28 draft](https://docs.ens.domains/ensip/28/) was consulted.
+
+## Follow-up at df8cb94
+
+The pinned delta from36bf86e todf8cb94 materially fixes RPC chain identity,
+height-pinned code/ERC1271 reads, the signed transaction checkpoint, original
+hash/nonce replay and canonical readback of both records. Initial publication
+stops on contract code and exposes the code, block and signature verdict.
+Merge and live publication remain on hold for three findings:
+
+1. An unsent saved checkpoint skips semantic checks on resume. Repeat resolver,
+   existing listing, expiry and account-code checks immediately before first
+   relay of the saved bytes. An already-known hash must only reconcile. Add a
+   successful relay, interrupted replay and receipt-block mismatch regression.
+2. An exported AccountObservation lacks its account and chain binding, allowing
+   a caller to provide another account's code observation. Bind the observation
+   to the verified account and chain. Require whole-byte hex; the current
+   default isHex option also accepts odd-length strings.
+3. Historical discovery, saved-policy replay, live activation and Web integration
+   remain unfinished at this pin. Preserve old representations and policy;
+   require actual consent observations for fresh decisions. Do not default old
+   consent to valid. This commit has no production publisher caller or durable
+   owner-stop recorder.
+
+The follow-up was read-only with no tests, fork, network requests or live calls.
+It is not approval of a later branch state.

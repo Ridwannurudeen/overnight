@@ -2078,3 +2078,29 @@ recovery limit. The hosting runbook now documents the operational hold. Never
 infer a successful or failed native attempt from404 alone. No current run was
 observed hitting this case. Later merges and final publication claims still
 require their own final review.
+
+## Task10 preparation read failure and new owner split
+
+After commit0219618, the next same-UUID live invocation stopped during the
+read-only completed-preparation account check. Sanitized causes were
+ContractFunctionExecutionError and ContractFunctionRevertedError, with the
+source frame at accounts.ts24. It failed before the demo evidence callback.
+The retained operational logs are task10-live-run-6.log and its error log in
+the session work directory. The owner was notified immediately with both paths.
+
+A read-only diagnostic then reran the original account checks at the saved
+preparation block43979466. All13 ledger getters passed, including bill control
+lists, token associations, balances, debt, lender terms and guardian mandate.
+Beta, agent and guardian identities also verified. The original reverted
+getter was not uniquely identified or reproduced. All six private journal
+hashes stayed unchanged; sends and persistence were disabled. No configuration
+or proof requirement was changed to make the diagnostic pass.
+
+The new owner split assigns engineering and writing to the other lane. Root
+keeps live execution, operational evidence, independent branch review and
+merges, document fact checks and final clean-clone verification. The other lane
+will build the tested Task11 live runner. Root's new task11-guardian checkout
+is clean and idle, with no implementation or private journal copied into it.
+The receipt fix changed no reserved E1 file. The owner now requires a new
+explicit yes before push or submission; earlier publication authorization is
+not treated as that yes.
