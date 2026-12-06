@@ -115,6 +115,7 @@ export async function loadOffers(
       },
       chain,
       assessment: await sources.notices.assess(lender.notice, now),
+      consent: { status: lender.consent, ...(lender.consentReason ? { reason: lender.consentReason } : {}) },
     });
   }
   return loaded;

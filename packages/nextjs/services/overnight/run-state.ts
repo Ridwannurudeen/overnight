@@ -57,6 +57,9 @@ const offer = z.strictObject({
     })
     .nullable(),
   assessment,
+  consent: z
+    .strictObject({ status: z.enum(["valid", "missing", "invalid"]), reason: z.string().optional() })
+    .optional(),
 });
 const loan = z.strictObject({
   id: integer,

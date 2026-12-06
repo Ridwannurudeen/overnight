@@ -24,6 +24,7 @@ const terms: LenderTerms = {
   callFloorBps: 8_000,
   maxPrincipalCents: 2_000_000n,
   maxTermDays: 60,
+  consent: "valid",
   notice: "Unchanged terms.",
   agentContext: "Treasury lender.",
   repaymentPreference: "Cash on Hedera testnet.",
@@ -234,6 +235,25 @@ test("a matching lender becomes an offer with chain terms and assessment", async
   assert.equal(loaded.notices[terms.name], terms.notice);
   assert.deepEqual(loaded.rejected, []);
   assert.equal(decidePolicy(input(loaded.offers)).action.type, "borrow");
+});
+
+test("a lender whose consent is missing or invalid carries it into the offer and is rejected by the policy", async () => {
+  for (const [consent, consentReason, reason] of [
+    ["missing", undefined, "consent-missing"],
+    ["invalid", "The consent has expired", "consent-invalid"],
+  ] as const) {
+    const loaded = await loadOffers(
+      sources({ lenders: [{ ...terms, consent, consentReason }], rejected: [] }),
+      "lenders.eth",
+      market,
+      2,
+      1_000n,
+    );
+    assert.deepEqual(loaded.offers[0].consent, consentReason ? { status: consent, reason: consentReason } : { status: consent });
+    const decision = decidePolicy(input(loaded.offers));
+    assert.equal(decision.action.type, "refuse");
+    assert.equal(decision.verdicts[0].reason, reason);
+  }
 });
 
 test("a discovery scan uses one SDK request per uncached lender notice and shares the result on reread", async () => {

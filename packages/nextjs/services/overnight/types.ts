@@ -39,6 +39,7 @@ export type LenderOffer = {
     availableCash: bigint;
   } | null;
   assessment: Assessment;
+  consent?: { status: "valid" | "missing" | "invalid"; reason?: string };
 };
 
 export type OpenLoan = {
@@ -93,6 +94,8 @@ export type RejectionReason =
   | "lender-mismatch"
   | "haircut-mismatch"
   | "threshold-mismatch"
+  | "consent-missing"
+  | "consent-invalid"
   | "guardian-missing"
   | "lender-not-allowed"
   | "principal-cap"

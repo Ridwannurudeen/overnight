@@ -178,6 +178,8 @@ export function verificationProblem(
     return "lender-mismatch";
   if (records.haircutBps !== chain.haircutBps) return "haircut-mismatch";
   if (records.liquidationThresholdBps !== chain.liquidationThresholdBps) return "threshold-mismatch";
+  if (offer.consent?.status === "missing") return "consent-missing";
+  if (offer.consent?.status === "invalid") return "consent-invalid";
   if (
     !input.mandate.guardian ||
     !addressValid(input.mandate.guardian) ||

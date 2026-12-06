@@ -11,6 +11,8 @@ const words: Record<string, string> = {
   "lender-mismatch": "Lender addresses disagree",
   "haircut-mismatch": "ENS and on-chain haircuts disagree",
   "threshold-mismatch": "ENS and on-chain thresholds disagree",
+  "consent-missing": "No signed consent links this name to its Hedera account",
+  "consent-invalid": "The signed consent does not verify for this name",
   "guardian-missing": "Guardian is missing",
   "lender-not-allowed": "Outside the guardian mandate",
   "principal-cap": "Above the principal limit",

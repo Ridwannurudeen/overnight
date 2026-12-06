@@ -170,6 +170,18 @@ const rejectionCases: [RejectionReason, (state: PolicyInput) => void][] = [
     },
   ],
   [
+    "consent-missing",
+    state => {
+      state.offers[0].consent = { status: "missing" };
+    },
+  ],
+  [
+    "consent-invalid",
+    state => {
+      state.offers[0].consent = { status: "invalid", reason: "The consent has expired" };
+    },
+  ],
+  [
     "guardian-missing",
     state => {
       state.mandate.guardian = null;
