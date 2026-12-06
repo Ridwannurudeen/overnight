@@ -20,7 +20,9 @@ const ScaffoldHbarApp = ({ children }: { children: React.ReactNode }) => {
       <div className="flex flex-col min-h-screen">
         <Header />
         <LocalChainErrorBanner />
-        <main className="relative flex flex-col flex-1">{children}</main>
+        <main id="main-content" tabIndex={-1} className="relative flex flex-col flex-1 outline-none">
+          {children}
+        </main>
         <Footer />
       </div>
       <Toaster />
@@ -72,7 +74,7 @@ export const ScaffoldHbarAppWithProviders = ({ children }: { children: React.Rea
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <ProgressBar height="3px" color="#2299dd" />
+        <ProgressBar height="3px" color="#8274f0" />
         <RainbowKitProvider avatar={BlockieAvatar} coolMode initialChain={hederaTestnet} theme={rainbowKitTheme}>
           <ScaffoldHbarApp>{children}</ScaffoldHbarApp>
         </RainbowKitProvider>

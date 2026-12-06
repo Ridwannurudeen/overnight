@@ -1,14 +1,3 @@
-/* Styrene A Web – Hedera brand font (fallback: Montserrat per brand.hedera.com) */
-@font-face {
-  font-family: "Styrene A Web";
-  src:
-    url("https://db.onlinewebfonts.com/t/819f612977ba7ba86c14b739b908c73f.woff2") format("woff2"),
-    url("https://db.onlinewebfonts.com/t/819f612977ba7ba86c14b739b908c73f.woff") format("woff");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-@import url("https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap");
 @import "tailwindcss";
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
@@ -16,7 +5,6 @@
 @theme {
   --shadow-center: 0 0 12px -2px rgb(0 0 0 / 0.05);
   --animate-pulse-fast: pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  --font-sans: "Styrene A Web", "Montserrat", ui-sans-serif, system-ui, sans-serif;
   --color-hedera-ultraviolet: #8259ef;
   --color-hedera-azure: #0031ff;
   --color-hedera-charcoal: #11151d;
@@ -26,10 +14,47 @@
   --color-hedera-smoke: #9b9b9d;
 }
 
+/* Fonts are self-hosted by next/font in app/layout.tsx; these names map them onto Tailwind's font utilities. */
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-ov-bg: var(--ov-bg);
+  --color-ov-s1: var(--ov-surface-1);
+  --color-ov-s2: var(--ov-surface-2);
+  --color-ov-s3: var(--ov-surface-3);
+  --color-ov-line-subtle: var(--ov-border-subtle);
+  --color-ov-line: var(--ov-border);
+  --color-ov-line-strong: var(--ov-border-strong);
+  --color-ov-line-input: var(--ov-border-input);
+  --color-ov-t1: var(--ov-text-1);
+  --color-ov-t2: var(--ov-text-2);
+  --color-ov-t3: var(--ov-text-3);
+  --color-ov-accent: var(--ov-accent);
+  --color-ov-accent-hover: var(--ov-accent-hover);
+  --color-ov-acc-t: var(--ov-accent-text);
+  --color-ov-acc-soft: var(--ov-accent-soft);
+  --color-ov-acc-line: var(--ov-accent-border);
+  --color-ov-selected: var(--ov-selected);
+  --color-ov-ok: var(--ov-success-text);
+  --color-ov-ok-soft: var(--ov-success-soft);
+  --color-ov-ok-line: var(--ov-success-border);
+  --color-ov-warn: var(--ov-warning-text);
+  --color-ov-warn-soft: var(--ov-warning-soft);
+  --color-ov-warn-line: var(--ov-warning-border);
+  --color-ov-bad: var(--ov-danger-text);
+  --color-ov-bad-soft: var(--ov-danger-soft);
+  --color-ov-bad-line: var(--ov-danger-border);
+  --color-ov-info: var(--ov-info-text);
+  --color-ov-info-soft: var(--ov-info-soft);
+  --color-ov-info-line: var(--ov-info-border);
+}
+
 @plugin "daisyui" {
   themes:
     light,
-    dark --prefersdark;
+    dark --default --prefersdark;
 }
 
 @plugin "daisyui/theme" {
@@ -41,12 +66,12 @@
   --color-secondary-content: #ffffff;
   --color-accent: #2d84eb;
   --color-accent-content: #ffffff;
-  --color-neutral: #11151d;
+  --color-neutral: #0d121c;
   --color-neutral-content: #ffffff;
   --color-base-100: #ffffff;
-  --color-base-200: #f7f7f8;
-  --color-base-300: #e8e8ec;
-  --color-base-content: #11151d;
+  --color-base-200: #f7f8fb;
+  --color-base-300: #e6ebf3;
+  --color-base-content: #0d121c;
   --color-info: #2d84eb;
   --color-success: #34eeb6;
   --color-warning: #ffcf72;
@@ -60,18 +85,18 @@
 @plugin "daisyui/theme" {
   name: "dark";
 
-  --color-primary: #8259ef;
+  --color-primary: #6d5ce7;
   --color-primary-content: #ffffff;
   --color-secondary: #4f46e5;
   --color-secondary-content: #ffffff;
   --color-accent: #2d84eb;
   --color-accent-content: #ffffff;
   --color-neutral: #ffffff;
-  --color-neutral-content: #11151d;
-  --color-base-100: #181c27;
-  --color-base-200: #11151d;
-  --color-base-300: #0a0d14;
-  --color-base-content: #f0f0f2;
+  --color-neutral-content: #0d121c;
+  --color-base-100: #0f131c;
+  --color-base-200: #090b10;
+  --color-base-300: #1c2333;
+  --color-base-content: #f3f5f9;
   --color-info: #2d84eb;
   --color-success: #34eeb6;
   --color-warning: #ffcf72;
@@ -82,6 +107,89 @@
 
   --tt-tailw: 6px;
   --tt-bg: var(--color-primary);
+}
+
+/*
+  Overnight tokens. Dark is the default; every text pair was computed against canvas and all three surfaces
+  (text >= 4.5:1, input and selected-state boundaries >= 3:1).
+*/
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ov-bg: #090b10;
+  --ov-surface-1: #0f131c;
+  --ov-surface-2: #151a26;
+  --ov-surface-3: #1c2333;
+  --ov-border-subtle: #1e2636;
+  --ov-border: #283247;
+  --ov-border-strong: #3b4863;
+  --ov-border-input: #64728f;
+  --ov-text-1: #f3f5f9;
+  --ov-text-2: #a5b0c4;
+  --ov-text-3: #8490a6;
+  --ov-accent: #6d5ce7;
+  --ov-accent-hover: #5c4ad8;
+  --ov-accent-text: #a79bff;
+  --ov-accent-soft: rgb(109 92 231 / 0.14);
+  --ov-accent-border: rgb(167 155 255 / 0.3);
+  --ov-selected: #8274f0;
+  --ov-success-text: #34d399;
+  --ov-success-soft: rgb(16 185 129 / 0.12);
+  --ov-success-border: rgb(52 211 153 / 0.28);
+  --ov-warning-text: #fbbf24;
+  --ov-warning-soft: rgb(245 158 11 / 0.12);
+  --ov-warning-border: rgb(251 191 36 / 0.28);
+  --ov-danger-text: #fb7185;
+  --ov-danger-soft: rgb(244 63 94 / 0.12);
+  --ov-danger-border: rgb(251 113 133 / 0.3);
+  --ov-info-text: #60a5fa;
+  --ov-info-soft: rgb(59 130 246 / 0.12);
+  --ov-info-border: rgb(96 165 250 / 0.28);
+  --ov-focus: #a79bff;
+  --ov-elevation: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  --ov-header: rgb(9 11 16 / 0.82);
+  --ov-glow: radial-gradient(ellipse 65% 45% at 50% -10%, rgb(109 92 231 / 0.14), transparent 70%);
+  --ov-mark: rgb(251 191 36 / 0.24);
+  --ov-selection: rgb(109 92 231 / 0.4);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ov-bg: #f7f8fb;
+  --ov-surface-1: #ffffff;
+  --ov-surface-2: #f1f4f9;
+  --ov-surface-3: #e6ebf3;
+  --ov-border-subtle: #e4e8f0;
+  --ov-border: #d3dbe6;
+  --ov-border-strong: #9aa7ba;
+  --ov-border-input: #76839a;
+  --ov-text-1: #0d121c;
+  --ov-text-2: #475467;
+  --ov-text-3: #56647a;
+  --ov-accent: #4f46e5;
+  --ov-accent-hover: #4338ca;
+  --ov-accent-text: #4338ca;
+  --ov-accent-soft: #eef2ff;
+  --ov-accent-border: #c7d2fe;
+  --ov-selected: #4f46e5;
+  --ov-success-text: #047857;
+  --ov-success-soft: #ecfdf5;
+  --ov-success-border: #a7f3d0;
+  --ov-warning-text: #a64b06;
+  --ov-warning-soft: #fffbeb;
+  --ov-warning-border: #fde68a;
+  --ov-danger-text: #be123c;
+  --ov-danger-soft: #fff1f2;
+  --ov-danger-border: #fecdd3;
+  --ov-info-text: #1d4ed8;
+  --ov-info-soft: #eff6ff;
+  --ov-info-border: #bfdbfe;
+  --ov-focus: #4f46e5;
+  --ov-elevation: 0 1px 2px rgb(13 18 28 / 0.05);
+  --ov-header: rgb(247 248 251 / 0.85);
+  --ov-glow: radial-gradient(ellipse 65% 45% at 50% -10%, rgb(79 70 229 / 0.07), transparent 70%);
+  --ov-mark: rgb(245 158 11 / 0.26);
+  --ov-selection: rgb(79 70 229 / 0.2);
 }
 
 /*
@@ -115,7 +223,7 @@
 
   body {
     min-height: 100vh;
-    font-family: "Styrene A Web", "Montserrat", ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   }
 
   h1,
@@ -125,11 +233,63 @@
     margin-bottom: 0.5rem;
     line-height: 1;
   }
+
+  /* The starter resets above still serve /debug and /blockexplorer; Overnight surfaces set their own rhythm. */
+  .ov :where(h1, h2, h3, h4, p, ol, ul, dl, dd, figure, blockquote) {
+    margin: 0;
+  }
+
+  .ov :where(h1, h2, h3, h4) {
+    line-height: inherit;
+  }
 }
 
 :root,
 [data-theme] {
   background: var(--color-base-200);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 7.5rem;
+  scrollbar-color: var(--ov-border-strong) var(--ov-bg);
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (min-width: 1024px) {
+  html {
+    scroll-padding-top: 5.5rem;
+  }
+}
+
+.ov {
+  color: var(--ov-text-1);
+  caret-color: var(--ov-accent-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.ov ::selection {
+  background: var(--ov-selection);
+  color: var(--ov-text-1);
+}
+
+.ov :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ov-focus);
+  outline-offset: 2px;
+}
+
+.ov :is(button, summary, [role="button"]):not(:disabled) {
+  cursor: pointer;
+}
+
+.ov :is(button, input, textarea, select):disabled {
+  cursor: not-allowed;
+}
+
+.ov textarea {
+  scrollbar-color: var(--ov-border-strong) transparent;
 }
 
 .btn {
@@ -157,4 +317,135 @@
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
+}
+
+/* Motion: one easing, short budgets, every entrance ends at a visible default. */
+@keyframes ov-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ov-mark-in {
+  from {
+    background-color: transparent;
+  }
+  to {
+    background-color: var(--ov-mark);
+  }
+}
+
+@keyframes ov-flash {
+  0% {
+    box-shadow: 0 0 0 2px var(--ov-selected);
+    background-color: var(--ov-accent-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+    background-color: transparent;
+  }
+}
+
+@keyframes ov-spin-once {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ov-ping-once {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+@keyframes ov-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.ov-rise {
+  animation: ov-rise 220ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation-delay: var(--ov-delay, 0ms);
+}
+
+.ov-mark {
+  border-radius: 3px;
+  padding: 0 1px;
+  color: inherit;
+  background-color: var(--ov-mark);
+  animation: ov-mark-in 260ms ease-out 140ms both;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.ov-flash {
+  animation: ov-flash 1200ms ease-out both;
+}
+
+.ov-spin-once {
+  animation: ov-spin-once 500ms linear;
+}
+
+.ov-ping-once::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  animation: ov-ping-once 900ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.ov-skeleton {
+  background: linear-gradient(90deg, var(--ov-surface-3) 0%, var(--ov-surface-2) 50%, var(--ov-surface-3) 100%);
+  background-size: 200% 100%;
+  animation: ov-shimmer 1.4s ease-in-out 3 both;
+}
+
+.ov-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.ov-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.ov-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ov-scroll-x {
+  scrollbar-width: none;
+}
+
+.ov-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
