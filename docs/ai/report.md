@@ -1751,3 +1751,33 @@ Root independently reproduced the approved seven-file source-set digest
 These checks verify source. They do not restore the damaged local journal or
 complete either the original failed-run closure or the two required fresh
 successful trap runs.
+
+## Task 10 immutable live clock repair
+
+Fresh trap UUIDs now save a version-2 clock with an absolute margin deadline
+900 seconds after start. The start, bill maturity and deadline commit together
+before the feed anchor. Every live notice, assessment check, opening guard,
+margin receipt, cure-gap proof, liquidation, inventory and closure uses that
+saved time. Legacy UUIDs retain their original 600 seconds; no legacy closure
+or terminal proof text is rewritten. Calibration constants and notice template
+bytes remain unchanged. The original inflow/terminal fence stays at 1740 seconds.
+
+The measured original payroll HCS acknowledgement was at start plus620 seconds.
+The old schedule required inclusion by plus540. The new schedule permits
+inclusion through plus840, leaving220 seconds after that measured acknowledgement.
+This is measured headroom, not a guarantee or a successful live result.
+
+Root saw the new clock regressions fail against the prior implementation and
+reproduced the reviewer's missing maturity refusal before fixing it. The final
+69 focused cases and full340 web tests passed, with no failures or skips;
+the full run took65811.164ms. Typechecking, strict lint and the production build
+also passed. The unchanged ENS59 and contract142 plus one existing skip were
+verified at the immediately preceding fee-repair checkpoint. No ENS package or
+contract source changed in this clock repair.
+
+The independent reviewer approved the exact four-file source set
+`cef24e07a6c02d05a773c21c3d69e9ee6a2eebec6df125a4846abd04e26cd5a5`, reproduced
+by root. [Brief](prompts/task10-clock.md) and [review](reviews/task10-clock-review.md).
+Live signing remains suspended pending owner-journal restoration and independent
+verification. The original failed run is not closed and the two fresh successful
+runs remain unverified.

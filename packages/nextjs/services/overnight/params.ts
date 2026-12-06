@@ -35,6 +35,7 @@ export const DEMO = {
   holdMarginSeconds: 300n,
   approvalHoldMarginSeconds: 3_600n,
   marginCallLeadSeconds: 600n,
+  trapMarginCallLeadSeconds: 900n,
   marginThresholdBps: 8_000n,
   discountRateBps: 422n,
   billDays: 91n,
@@ -77,9 +78,13 @@ export const alphaTemplates = {
   L1: `From {ISO time} the liquidation threshold on all loans from this desk is ${DEMO.marginThresholdBps / 100n}%.`,
 } as const;
 export type NoticeLevel = keyof typeof alphaTemplates;
-export function alphaNotice(start: bigint, level: NoticeLevel): string {
+export function alphaNotice(
+  start: bigint,
+  level: NoticeLevel,
+  effectiveAt = start + DEMO.marginCallLeadSeconds,
+): string {
   if (!Object.hasOwn(alphaTemplates, level)) throw Error("Select a valid Alpha notice level.");
-  const at = new Date(Number((start + DEMO.marginCallLeadSeconds) * 1000n)).toISOString();
+  const at = new Date(Number(effectiveAt * 1000n)).toISOString();
   return alphaTemplates[level].replace("{ISO time}", at);
 }
 

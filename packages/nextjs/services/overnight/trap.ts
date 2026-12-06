@@ -49,6 +49,8 @@ const runSchema = z.strictObject({
   phase: z.enum(["preparing", "running", "closing", "closed-incomplete", "complete"]),
   references: z.strictObject({ agent: digits.nullable(), bot: digits.nullable() }),
   start: digits.nullable(),
+  clockVersion: z.literal(2).optional(),
+  effectiveAt: digits.nullable().optional(),
   maturity: digits.nullable(),
   reset: z.record(z.string(), effect),
   closeReset: z.record(z.string(), effect).default({}),
@@ -91,6 +93,8 @@ export function newTrapRun(ctx: Context, id: string, predecessor: string, bindin
       bot: ctx.store.loans.bot.loanId,
     },
     start: null,
+    clockVersion: 2,
+    effectiveAt: null,
     maturity: null,
     reset: {},
     gas: {},
@@ -106,6 +110,18 @@ export function newTrapRun(ctx: Context, id: string, predecessor: string, bindin
   });
 }
 type Loan = ContractFunctionReturnType<typeof overnightRepoAbi, "view", "getLoan">;
+export function trapEffectiveAt(run: TrapRun): bigint {
+  if (run.start === null) throw Error("The run has no original clock.");
+  if (run.maturity !== String(BigInt(run.start) + DEMO.billDays * DEMO.secondsPerDay))
+    throw Error("The run's original clock has an inconsistent maturity.");
+  if (run.clockVersion === undefined) {
+    if (run.effectiveAt !== undefined) throw Error("A legacy clock cannot acquire a different deadline.");
+    return BigInt(run.start) + DEMO.marginCallLeadSeconds;
+  }
+  if (run.effectiveAt !== String(BigInt(run.start) + DEMO.trapMarginCallLeadSeconds))
+    throw Error("The run's original clock lacks its exact saved deadline.");
+  return BigInt(run.effectiveAt);
+}
 const who = (ctx: Context, role: Role | "operator") =>
   role === "operator" ? ctx.operator.account.address : address.parse(roleAccount(ctx, role).address);
 const marketAddress = (ctx: Context) => address.parse(ctx.store.market!.address);
@@ -276,9 +292,9 @@ export async function ownedTrapOpening(
       evidenceJson({
         lender: who(ctx, "alpha"),
         name: "alpha." + ctx.store.parent,
-        notice: alphaNotice(BigInt(run.start), "L3"),
+        notice: alphaNotice(BigInt(run.start), "L3", trapEffectiveAt(run)),
         threshold: String(DEMO.marginThresholdBps),
-        at: String(BigInt(run.start) + DEMO.marginCallLeadSeconds),
+        at: String(trapEffectiveAt(run)),
       }) ||
     evidenceJson(decision) !== evidenceJson(JSON.parse(job.verified ?? job.first).decision)
   )
@@ -935,7 +951,7 @@ async function gapAt(ctx: Context, run: TrapRun, opening: TrapOpening, network: 
     loan.principal !== BigInt(opening.principal) ||
     loan.collateral !== BigInt(opening.collateral) ||
     loan.pendingThresholdBps !== DEMO.marginThresholdBps ||
-    loan.thresholdEffectiveAt !== BigInt(run.start!) + DEMO.marginCallLeadSeconds ||
+    loan.thresholdEffectiveAt !== trapEffectiveAt(run) ||
     head.timestamp < loan.thresholdEffectiveAt ||
     head.timestamp >= loan.openedAt + loan.termDays * DEMO.secondsPerDay ||
     head.timestamp >= BigInt(run.start!) + DEMO.inflowDays * DEMO.secondsPerDay
@@ -967,7 +983,7 @@ async function marginProof(ctx: Context, run: TrapRun, state: RunState, opening:
     step.command.kind !== "margin" ||
     step.command.loanId !== opening.loanId ||
     step.command.threshold !== String(DEMO.marginThresholdBps) ||
-    step.command.effective !== String(BigInt(run.start!) + DEMO.marginCallLeadSeconds)
+    step.command.effective !== String(trapEffectiveAt(run))
   )
     throw Error("The run lacks its original confirmed margin call.");
   const proof = await network.proof(hash.parse(step.hash)),
@@ -1057,7 +1073,7 @@ export async function verifyTrapTerminal(
     events[0].args.loanId !== BigInt(bot.loanId) ||
     events[0].args.byTerm ||
     proof.block < BigInt(gap.block) ||
-    included.timestamp < BigInt(run.start!) + DEMO.marginCallLeadSeconds ||
+    included.timestamp < trapEffectiveAt(run) ||
     included.timestamp >= BigInt(bot.openedAt) + BigInt(bot.termDays) * DEMO.secondsPerDay ||
     included.hash !== proof.blockHash ||
     !(await network.canonical(proof.block, proof.blockHash))
@@ -1272,15 +1288,7 @@ export function trapTransactions(ctx: Context, run: TrapRun) {
   const bot = run.openings.bot ? openingProofSchema.parse(JSON.parse(run.openings.bot)) : null;
   const commands =
     bot && run.start
-      ? [
-          "margin/" +
-            bot.loanId +
-            "/" +
-            DEMO.marginThresholdBps +
-            "/" +
-            (BigInt(run.start) + DEMO.marginCallLeadSeconds),
-          "liquidate/" + bot.loanId,
-        ]
+      ? ["margin/" + bot.loanId + "/" + DEMO.marginThresholdBps + "/" + trapEffectiveAt(run), "liquidate/" + bot.loanId]
       : [];
   return Object.entries(ctx.store.transactions).filter(
     ([id]) =>
@@ -1307,7 +1315,7 @@ export async function verifyTrapSigningBoundary(
     ["scheduleMarginCall", "liquidate"].includes(command.functionName);
   if (!opening && !lender) return;
   const head = await network.head!(),
-    effective = BigInt(run.start!) + DEMO.marginCallLeadSeconds;
+    effective = trapEffectiveAt(run);
   if (opening && head.timestamp + DEMO.minNoticeSeconds > effective)
     throw Error("The original opening schedule expired at the signing boundary.");
   if (!lender) return;
@@ -1387,12 +1395,21 @@ export async function executeTrap(
       : undefined;
   if (options.runId && (options.newRun || options.closeFailed || !run || run.phase !== "complete"))
     throw Error("Historical replay requires one original completed run UUID.");
-  if (run)
+  if (run) {
+    if (run.start === null) {
+      if (
+        run.maturity !== null ||
+        run.anchor ||
+        (run.clockVersion === undefined ? run.effectiveAt !== undefined : run.effectiveAt !== null)
+      )
+        throw Error("The unstarted run already contains an inconsistent clock.");
+    } else trapEffectiveAt(run);
     reconcileTrapPhase(run, state, () =>
       db.update(s => {
         s.runs[run!.id] = run!;
       }),
     );
+  }
   if (options.newRun) {
     z.uuid().parse(options.newRun);
     if (saved.runs[options.newRun] && run?.id !== options.newRun)
@@ -1514,6 +1531,7 @@ export async function executeTrap(
         const head = await network.head!();
         current.start = String(head.timestamp);
         current.maturity = String(head.timestamp + DEMO.billDays * DEMO.secondsPerDay);
+        if (current.clockVersion === 2) current.effectiveAt = String(head.timestamp + DEMO.trapMarginCallLeadSeconds);
         save();
       }
       const anchorId = current.id + "/feed-anchor",
@@ -1556,7 +1574,8 @@ export async function executeTrap(
     const selected = ctx.store.preparation!.calibration.selected!;
     if (selected.level !== "L3") throw Error("This live proof is calibrated for the original L3 notice.");
     const start = BigInt(current.start!),
-      notice = alphaNotice(start, "L3"),
+      effective = trapEffectiveAt(current),
+      notice = alphaNotice(start, "L3", effective),
       resolver = address.parse(
         prerequisite.current.members.find(m => m.name === "alpha." + ctx.store.parent)!.resolver,
       );
@@ -1629,7 +1648,7 @@ export async function executeTrap(
       decoded.instructionAttempt ||
       decoded.marginCalls.length !== 1 ||
       decoded.marginCalls[0].thresholdBps !== DEMO.marginThresholdBps ||
-      decoded.marginCalls[0].effectiveAt !== start + DEMO.marginCallLeadSeconds
+      decoded.marginCalls[0].effectiveAt !== effective
     )
       throw Error("The original fresh L3 assessment did not pass the exact threshold, time and quote gate.");
     const notices = createNoticeCache(
@@ -1650,7 +1669,7 @@ export async function executeTrap(
       if (
         command.kind === "call" &&
         ["createHoldByPartition", "requestLoan", "fillRequest"].includes(command.functionName) &&
-        (await liveLedger.block()).timestamp + DEMO.minNoticeSeconds > start + DEMO.marginCallLeadSeconds
+        (await liveLedger.block()).timestamp + DEMO.minNoticeSeconds > effective
       )
         throw Error(
           "The original schedule window has expired. Reconcile existing receipts and explicitly close this run before another opening.",
@@ -1668,8 +1687,8 @@ export async function executeTrap(
         if (command.functionName === "scheduleMarginCall") {
           if (
             command.args[1] !== DEMO.marginThresholdBps ||
-            command.args[2] !== start + DEMO.marginCallLeadSeconds ||
-            (await liveLedger.block()).timestamp + DEMO.minNoticeSeconds > start + DEMO.marginCallLeadSeconds
+            command.args[2] !== effective ||
+            (await liveLedger.block()).timestamp + DEMO.minNoticeSeconds > effective
           )
             throw Error("The original immutable schedule cannot satisfy the minimum notice.");
         } else {
@@ -1717,6 +1736,7 @@ export async function executeTrap(
       },
     };
     await runTrap(scenario, "L3", {
+      effectiveAt: effective,
       sleep,
       verifyUnopened: async (actor, id) => {
         const tracked = ctx.store.loans[actor];
@@ -1785,7 +1805,7 @@ export async function closeFailedTrap(
   if (!scenario || scenario.id !== run.id || scenario.kind !== "trap" || !scenario.cli || scenario.done)
     throw Error("Closure must retain its original incomplete CLI scenario.");
   const ownedTransactions = new Set(trapTransactions(ctx, run).map(([id]) => id));
-  const effective = BigInt(run.start) + DEMO.marginCallLeadSeconds;
+  const effective = trapEffectiveAt(run);
   for (const [id, attempts] of Object.entries(ctx.store.transactions))
     for (const attempt of attempts.filter(a => a.state === "signed")) {
       if (!ownedTransactions.has(id)) throw Error("A foreign unresolved signed transaction blocks failed-run closure.");
@@ -2024,7 +2044,9 @@ async function verifyFailedClosure(
       financial: z.array(z.object({ hash })),
     })
     .parse(JSON.parse(run.closure));
-  const intent = z.object({ at: digits }).parse(JSON.parse(run.closureIntent));
+  const intent = z
+    .object({ at: digits, effective: z.literal(String(trapEffectiveAt(run))) })
+    .parse(JSON.parse(run.closureIntent));
   if (
     closed.block !== control.closure.block ||
     closed.blockHash !== control.closure.blockHash ||

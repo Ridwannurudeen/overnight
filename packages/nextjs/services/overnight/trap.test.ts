@@ -7,7 +7,7 @@ import { digest, evidenceJson } from "./audit-wire";
 import { fakeHcs } from "./fakeAudit";
 import { createFakeScenario } from "./fakeMarket";
 import { type Command, type Context, type Ledger, checkpointSigner, getLedger, transact } from "./ledger";
-import { DEMO, roles } from "./params";
+import { DEMO, alphaNotice, roles } from "./params";
 import { createScenarioState } from "./run-state";
 import { runTrap } from "./scenario";
 import { type SliceNetwork, gasFundedContext, sliceNetwork } from "./slice";
@@ -20,6 +20,8 @@ import {
   newTrapRun,
   reconcileTrapPhase,
   resetTrap,
+  trapEffectiveAt,
+  trapJournal,
   trapTransactions,
   verifyTrapAudit,
   verifyTrapSigningBoundary,
@@ -55,6 +57,71 @@ test("the strict cure inequality retains its one-unit boundary and refuses a cur
   assert.equal(gap.maxSafeDebt, 791999n);
   assert.equal(gap.gap8, 49_001_000_000n);
   assert.throws(() => cureGap(950000n, 99_000_000_000n, 10n, 60000n, 1n, 1_000_000n), /cover the margin/);
+});
+
+test("fresh trap clocks persist their longer absolute deadline without changing calibration notices", () => {
+  const context = { store: { loans: { agent: { loanId: null }, bot: { loanId: null } } } } as unknown as Context;
+  const run = newTrapRun(context, randomUUID(), randomUUID(), padHex("0x20", { size: 32 }));
+  assert.equal(run.clockVersion, 2);
+  assert.equal(run.effectiveAt, null);
+  run.start = "100";
+  run.effectiveAt = "1000";
+  assert.throws(() => trapEffectiveAt(run), /original.*clock/);
+  run.maturity = "5560";
+  assert.equal(trapEffectiveAt(run), 1000n);
+  run.maturity = "5561";
+  assert.throws(() => trapEffectiveAt(run), /original.*clock/);
+  run.maturity = "5560";
+  assert(alphaNotice(100n, "L3").includes(new Date(700000).toISOString()));
+  assert(alphaNotice(100n, "L3", trapEffectiveAt(run)).includes(new Date(1000000).toISOString()));
+  run.effectiveAt = null;
+  assert.throws(() => trapEffectiveAt(run), /original.*clock|original.*deadline/);
+  run.effectiveAt = "700";
+  assert.throws(() => trapEffectiveAt(run), /original.*clock|original.*deadline/);
+});
+
+test("legacy trap clocks retain their original 600 seconds and reject a newly injected deadline", () => {
+  const context = { store: { loans: { agent: { loanId: null }, bot: { loanId: null } } } } as unknown as Context;
+  const run = newTrapRun(context, randomUUID(), randomUUID(), padHex("0x20", { size: 32 }));
+  delete run.clockVersion;
+  delete run.effectiveAt;
+  run.start = "100";
+  run.maturity = "5560";
+  assert.equal(trapEffectiveAt(run), 700n);
+  run.effectiveAt = "1000";
+  assert.throws(() => trapEffectiveAt(run), /legacy.*clock|legacy.*deadline/);
+});
+
+test("a mixed clock journal preserves legacy fields and authenticated closure bytes", t => {
+  const folder = mkdtempSync(join(tmpdir(), "overnight-clock-journal-"));
+  t.after(() => {
+    assert(resolve(folder).startsWith(resolve(tmpdir()) + sep));
+    rmSync(folder, { recursive: true, force: true });
+  });
+  const context = { store: { loans: { agent: { loanId: null }, bot: { loanId: null } } } } as unknown as Context;
+  const legacy = newTrapRun(context, randomUUID(), randomUUID(), padHex("0x20", { size: 32 })),
+    fresh = newTrapRun(context, randomUUID(), legacy.id, padHex("0x21", { size: 32 }));
+  delete legacy.clockVersion;
+  delete legacy.effectiveAt;
+  legacy.start = "100";
+  legacy.maturity = "5560";
+  legacy.closureIntent = '{"effective":"700","at":"1000"}';
+  legacy.closure = '{"intent":{"effective":"700","at":"1000"}}';
+  const file = join(folder, "clock.json"),
+    db = trapJournal(file);
+  db.update(s => {
+    s.current = fresh.id;
+    s.runs[legacy.id] = legacy;
+    s.runs[fresh.id] = fresh;
+  });
+  const saved = trapJournal(file).read().runs;
+  assert(!Object.hasOwn(saved[legacy.id], "clockVersion"));
+  assert(!Object.hasOwn(saved[legacy.id], "effectiveAt"));
+  assert.equal(saved[legacy.id].closureIntent, legacy.closureIntent);
+  assert.equal(saved[legacy.id].closure, legacy.closure);
+  assert.equal(trapEffectiveAt(saved[legacy.id]), 700n);
+  assert.equal(saved[fresh.id].clockVersion, 2);
+  assert.equal(saved[fresh.id].effectiveAt, null);
 });
 
 test("an explicitly empty demo selector cannot fall back to executing the active run", () => {
@@ -145,6 +212,8 @@ test("reported financial inventory includes both original lender commands and th
   } as unknown as Context;
   const run = newTrapRun(context, randomUUID(), randomUUID(), padHex("0x20", { size: 32 }));
   run.start = "100";
+  run.maturity = "5560";
+  run.effectiveAt = "1000";
   run.openings.bot = JSON.stringify({
     loanId: "1",
     requestId: "2",
@@ -161,12 +230,12 @@ test("reported financial inventory includes both original lender commands and th
   });
   const keys = [
     run.id + "/reset/cash/agent",
-    "margin/1/8000/700",
-    "margin/1/8000/700/gas/0",
+    "margin/1/8000/1000",
+    "margin/1/8000/1000/gas/0",
     "liquidate/1",
     "liquidate/1/gas/0",
   ];
-  for (const key of [...keys, "liquidate/10/gas/0", "margin/1/9000/700/gas/0"])
+  for (const key of [...keys, "liquidate/10/gas/0", "margin/1/9000/1000/gas/0"])
     context.store.transactions[key] = [{ hash: padHex("0x23", { size: 32 }), state: "success" }];
   assert.deepEqual(
     trapTransactions(context, run).map(([id]) => id),
@@ -181,7 +250,9 @@ test("the final signing boundary refuses an opening whose window expired during 
   } as unknown as Context;
   const run = newTrapRun(context, randomUUID(), randomUUID(), padHex("0x20", { size: 32 }));
   run.start = "100";
-  let now = 640n,
+  run.maturity = "5560";
+  run.effectiveAt = "1000";
+  let now = 940n,
     sends = 0;
   const network = {
     head: async () => ({ number: 10n, timestamp: now, hash: padHex("0x21", { size: 32 }) }),
@@ -195,7 +266,7 @@ test("the final signing boundary refuses an opening whose window expired during 
     args: [],
   };
   await verifyTrapSigningBoundary(context, run, command, network, () => {});
-  now = 641n;
+  now = 941n;
   await assert.rejects(
     (async () => {
       await verifyTrapSigningBoundary(context, run, command, network, () => {});
@@ -489,6 +560,9 @@ test("failed closure recovers its original lost HCS acknowledgement before stric
   state.start("trap", 100n, true, true);
   run.phase = "running";
   run.start = "100";
+  run.maturity = "5560";
+  delete run.clockVersion;
+  delete run.effectiveAt;
   run.anchor = { hash: padHex("0x21", { size: 32 }), block: "1", blockHash: padHex("0x22", { size: 32 }) };
   const hcs = fakeHcs();
   let lost = false,
@@ -795,6 +869,48 @@ test("the live trap verifies its terminal before completion and replays without 
   assert.deepEqual(x.market.sends, sends);
   assert.deepEqual(phases, ["gap", "terminal", "gap", "terminal"]);
   assert.equal(x.state.read().scenario!.done, true);
+});
+
+test("a delayed trap uses the saved absolute deadline for notice, schedule and liquidation", async () => {
+  const x = createFakeScenario(100_000_000_000n, "trap"),
+    effectiveAt = x.market.start + 900n,
+    alpha = x.deps.lenderName("alpha"),
+    notice = alphaNotice(x.market.start, "L3", effectiveAt),
+    offers = x.deps.offers;
+  x.market.now = x.market.start + 650n;
+  x.deps.offers = async () => {
+    const loaded = await offers();
+    return {
+      ...loaded,
+      notices: { ...loaded.notices, [alpha]: notice },
+      offers: loaded.offers.map(offer => {
+        if (offer.name !== alpha) return offer;
+        assert.equal(offer.assessment.status, "assessed");
+        return {
+          ...offer,
+          assessment: {
+            ...offer.assessment,
+            marginCalls: [{ thresholdBps: DEMO.marginThresholdBps, effectiveAt, quote: notice }],
+          },
+        };
+      }),
+    };
+  };
+  await runTrap(x.deps, "L3", {
+    effectiveAt,
+    sleep: async seconds => {
+      x.market.now += seconds;
+    },
+    verifyUnopened: async () => assert.fail("No retry expected."),
+    beforeLiquidation: async () => assert.equal(x.market.now, effectiveAt),
+    verify: async () => {
+      assert.equal(x.market.position("bot")?.state, "liquidated");
+      assert.equal(x.market.position("agent")?.state, "open");
+    },
+  });
+  const run = x.state.read();
+  assert.equal(run.steps[run.scenario!.id + "/bot/schedule-margin"].command.kind, "margin");
+  assert.equal(run.scenario!.done, true);
 });
 
 test("both live openings align their own fresh quote against the same immutable horizon", async () => {

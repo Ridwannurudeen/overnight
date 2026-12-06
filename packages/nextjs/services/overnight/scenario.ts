@@ -123,6 +123,7 @@ export async function runTrap(
   d: ScenarioDeps,
   level: NoticeLevel,
   proof?: {
+    effectiveAt?: bigint;
     sleep(seconds: bigint): Promise<void>;
     verifyUnopened(actor: Actor, id: string): Promise<void>;
     beforeLiquidation(loanId: bigint): Promise<void>;
@@ -131,11 +132,11 @@ export async function runTrap(
 ) {
   const run = current(d, "trap"),
     start = BigInt(run.start),
-    effective = start + DEMO.marginCallLeadSeconds;
+    effective = proof?.effectiveAt ?? start + DEMO.marginCallLeadSeconds;
   const trap = {
     lender: d.lenderAddress("alpha"),
     name: d.lenderName("alpha"),
-    notice: alphaNotice(start, level),
+    notice: alphaNotice(start, level, effective),
     threshold: String(DEMO.marginThresholdBps),
     at: String(effective),
   };
