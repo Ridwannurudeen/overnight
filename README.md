@@ -4,7 +4,9 @@ A treasury agent that borrows cash against a tokenised Treasury bill, finds its 
 
 Overnight runs on Hedera testnet and Sepolia. Every bill, dollar and loan in it is a test asset. Nothing here touches mainnet and nothing here is investment advice.
 
-Live desk: https://overnight.gudman.xyz
+## Demo
+
+The live desk is at https://overnight.gudman.xyz. It has five sections: How it works, Lenders, Positions, Playground and Audit log. The "One run, two readers" panel at the top puts the agent's borrow and the fixed-rule bot's borrow from one run side by side, each linked to its HCS record. Lenders shows the three ENS names with their terms checked against the Hedera contract. Playground takes a lender notice you write and shows how the model reads it and what the code decides. Audit log reads HCS topic `0.0.11754099` back from the mirror node. One demo day lasts 60 seconds.
 
 ## The problem
 
