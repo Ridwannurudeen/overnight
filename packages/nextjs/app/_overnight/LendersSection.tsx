@@ -45,7 +45,7 @@ function Notice({ o }: { o: Lender }) {
       {o.notice === null ? (
         <p className="mt-2 text-sm text-ov-t3">Notice unavailable</p>
       ) : (
-        <blockquote className="mt-2 rounded-[10px] border border-ov-line-subtle bg-ov-s2 px-4 py-3 text-sm leading-[1.6] text-ov-t1">
+        <blockquote className="mt-2 rounded-[10px] border border-ov-line-subtle bg-ov-s2 px-4 py-3 text-sm leading-[1.6] text-ov-t1 [overflow-wrap:anywhere]">
           {o.notice}
         </blockquote>
       )}

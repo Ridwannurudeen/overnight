@@ -420,12 +420,21 @@ export function groupRuns<T extends LogRecord>(records: readonly T[], gapSeconds
   return runs;
 }
 
-/** Splits text into plain and marked runs at the first exact occurrence of each quote. */
+/** Finds a quote exactly, or else ignoring case and differences in spacing. */
+function locate(text: string, quote: string) {
+  const at = text.indexOf(quote);
+  if (at >= 0) return { at, end: at + quote.length };
+  const words = quote.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const match = new RegExp(words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "i").exec(text);
+  return match ? { at: match.index, end: match.index + match[0].length } : null;
+}
+
+/** Splits text into plain and marked runs at the first occurrence of each quote. */
 export function quoteSegments(text: string, quotes: readonly string[]) {
   const ranges = quotes
-    .map(q => ({ at: q ? text.indexOf(q) : -1, end: 0, q }))
-    .filter(r => r.at >= 0)
-    .map(r => ({ at: r.at, end: r.at + r.q.length }))
+    .map(q => (q ? locate(text, q) : null))
+    .filter(r => r !== null)
     .sort((a, b) => a.at - b.at);
   const segments: { text: string; mark: boolean }[] = [];
   let cursor = 0;

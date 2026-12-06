@@ -111,6 +111,12 @@ function Result({ value, lender, text }: { value: PreviewResult; lender: string;
     calls.map(c => c.quote),
   );
   const confidence = as.status === "assessed" ? Math.max(0, Math.min(100, as.confidenceBps / 100)) : 0;
+  const quoteBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = quoteBox.current;
+    const first = box?.querySelector("mark");
+    if (box && first) box.scrollTop = Math.max(0, first.offsetTop - 16);
+  }, [value, text]);
   return (
     <div>
       <p className="rounded-[10px] border border-ov-warn-line bg-ov-warn-soft px-3 py-2 text-xs font-medium leading-5 text-ov-warn">
@@ -156,9 +162,16 @@ function Result({ value, lender, text }: { value: PreviewResult; lender: string;
               {calls.length > 0 && (
                 <div>
                   <p className={microLabel}>Quoted word for word from the notice</p>
-                  <p className="mt-1.5 rounded-[10px] border border-ov-line-subtle bg-ov-s1 px-3 py-2.5 text-[13px] leading-[1.6] text-ov-t2">
-                    {found > 0
-                      ? segments.map((s, i) =>
+                  <div
+                    ref={quoteBox}
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Notice with the quoted text highlighted"
+                    className="relative mt-1.5 max-h-48 overflow-y-auto rounded-[10px] border border-ov-line-subtle bg-ov-s1 px-3 py-2.5 text-[13px] leading-[1.6] text-ov-t2 [overflow-wrap:anywhere]"
+                  >
+                    {found > 0 ? (
+                      <p>
+                        {segments.map((s, i) =>
                           s.mark ? (
                             <mark key={i} className="ov-mark text-ov-t1">
                               {s.text}
@@ -166,18 +179,27 @@ function Result({ value, lender, text }: { value: PreviewResult; lender: string;
                           ) : (
                             <span key={i}>{s.text}</span>
                           ),
-                        )
-                      : calls.map((c, i) => <q key={i}>{c.quote}</q>)}
-                  </p>
+                        )}
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {calls.map((c, i) => (
+                          <li key={i}>
+                            <q>{c.quote}</q>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
               )}
-              <p className="text-[13px] leading-5 text-ov-t2">
+              <p className="text-[13px] leading-5 text-ov-t2 [overflow-wrap:anywhere]">
                 <span className="text-ov-t3">Model&apos;s note: </span>
                 {as.reason}
               </p>
             </div>
           ) : (
-            <div className="flex items-start gap-2.5 rounded-[10px] border border-ov-bad-line bg-ov-bad-soft px-3 py-2.5 text-[13px] leading-5 text-ov-bad">
+            <div className="flex items-start gap-2.5 rounded-[10px] border border-ov-bad-line bg-ov-bad-soft px-3 py-2.5 text-[13px] leading-5 text-ov-bad [overflow-wrap:anywhere]">
               <ShieldExclamationIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
                 <strong className="font-semibold">
