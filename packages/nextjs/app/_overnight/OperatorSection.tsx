@@ -86,13 +86,20 @@ export function OperatorSection({ state, refresh }: { state: DashboardState; ref
               Lock controls
             </button>
           ) : (
-            <button type="button" className={buttonSecondary} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <button
+              type="button"
+              className={buttonSecondary}
+              aria-expanded={open}
+              aria-controls="operator-token-form"
+              onClick={() => setOpen(!open)}
+            >
               {open ? "Close" : "Enter token"}
             </button>
           )}
         </div>
         {open && !token && (
           <form
+            id="operator-token-form"
             className="flex flex-col gap-3 border-t border-ov-line-subtle px-5 py-4 sm:flex-row sm:items-end"
             onSubmit={e => {
               e.preventDefault();

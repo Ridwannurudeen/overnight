@@ -148,8 +148,8 @@ export function ExternalLink({
 
 export const hashscanTx = (hash: string) => "https://hashscan.io/testnet/transaction/" + encodeURIComponent(hash);
 export const hashscanTopic = (topic: string) => "https://hashscan.io/testnet/topic/" + encodeURIComponent(topic);
-export const mirrorMessage = (topic: string | null, sequence: number) =>
-  "https://testnet.mirrornode.hedera.com/api/v1/topics/" + encodeURIComponent(topic ?? "") + "/messages/" + sequence;
+export const mirrorMessage = (topic: string, sequence: number) =>
+  "https://testnet.mirrornode.hedera.com/api/v1/topics/" + encodeURIComponent(topic) + "/messages/" + sequence;
 export const mirrorTopic = (topic: string) =>
   "https://testnet.mirrornode.hedera.com/api/v1/topics/" + encodeURIComponent(topic) + "/messages?order=desc";
 export const ensApp = (name: string) => "https://sepolia.app.ens.domains/" + encodeURIComponent(name);

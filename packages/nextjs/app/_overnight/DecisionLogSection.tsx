@@ -198,7 +198,7 @@ function Row({
 }) {
   const reason = describe(r.reason);
   return (
-    <li id={"hcs-" + r.sequence} className="relative pl-7">
+    <li id={"hcs-" + r.sequence} tabIndex={-1} className="relative pl-7">
       <span aria-hidden="true" className="absolute bottom-0 left-[7px] top-0 w-px bg-ov-line-subtle" />
       <span
         aria-hidden="true"
@@ -226,15 +226,21 @@ function Row({
           {reason.detail && <span className="text-ov-t3">{reason.detail}</span>}
         </p>
         <div className="mt-2.5 flex flex-wrap items-start gap-1.5">
-          <a
-            href={mirrorMessage(topic, r.sequence)}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={"HCS message " + r.sequence + " on the Hedera mirror node (opens in a new tab)"}
-            className="inline-flex min-h-11 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 sm:min-h-8 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info"
-          >
-            HCS #{r.sequence}
-          </a>
+          {topic ? (
+            <a
+              href={mirrorMessage(topic, r.sequence)}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={"HCS message " + r.sequence + " on the Hedera mirror node (opens in a new tab)"}
+              className="inline-flex min-h-11 items-center rounded-md border border-ov-info-line bg-ov-info-soft px-2 font-mono text-xs font-medium text-ov-info transition-colors duration-150 hover:border-ov-info sm:min-h-8"
+            >
+              HCS #{r.sequence}
+            </a>
+          ) : (
+            <span className="inline-flex min-h-11 items-center rounded-md border border-ov-line px-2 font-mono text-xs font-medium text-ov-t2 sm:min-h-8">
+              HCS #{r.sequence}
+            </span>
+          )}
           <div className="min-w-0 flex-1">
             <Proofs r={r} open={proofs} toggle={() => toggle("p" + r.sequence)} />
           </div>
@@ -295,10 +301,12 @@ export function DecisionLogSection({
   }
   useEffect(() => {
     if (!highlight) return;
-    document.getElementById("hcs-" + highlight.seq)?.scrollIntoView({
+    const row = document.getElementById("hcs-" + highlight.seq);
+    row?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       block: "center",
     });
+    row?.focus({ preventScroll: true });
   }, [highlight]);
   const pill = (on: boolean) =>
     `inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors duration-150 sm:min-h-9 ${
@@ -388,17 +396,17 @@ export function DecisionLogSection({
                 const chips = summary(run);
                 const first = run.at(-1)!,
                   last = run[0];
+                const from = shortMoment(first.consensusAt, false),
+                  to = shortMoment(last.consensusAt, false);
+                const sameDay = from.split(", ")[0] === to.split(", ")[0];
+                const rowsId = "run-rows-" + run[0].sequence;
                 return (
-                  <section
-                    key={key}
-                    aria-label={"Run from " + shortMoment(first.consensusAt, false)}
-                    className={`${card} overflow-hidden`}
-                  >
+                  <section key={key} aria-label={"Run from " + from} className={`${card} overflow-hidden`}>
                     <header className="flex flex-col gap-2 border-b border-ov-line-subtle bg-ov-s2 px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
                       <p className="text-[13px] font-medium text-ov-t1 tabular-nums">
                         <span className={`${microLabel} mr-2`}>Run</span>
-                        {shortMoment(first.consensusAt, false)}
-                        {first !== last && <> to {shortMoment(last.consensusAt, false).replace(/^\w+ \d+, /, "")}</>}
+                        {from}
+                        {first !== last && <> to {sameDay ? to.replace(/^\w+ \d+, /, "") : to}</>}
                         <span className="text-ov-t3">
                           {" "}
                           · {run.length} {run.length === 1 ? "record" : "records"}
@@ -418,7 +426,7 @@ export function DecisionLogSection({
                       )}
                     </header>
                     {rows.length > 0 && (
-                      <ol className="px-2 py-2 sm:px-3">
+                      <ol id={rowsId} className="px-2 py-2 sm:px-3">
                         {rows.map(r => (
                           <Row
                             key={r.sequence}
@@ -436,6 +444,7 @@ export function DecisionLogSection({
                       <button
                         type="button"
                         aria-expanded={reveal}
+                        aria-controls={rowsId}
                         onClick={() => toggle(key)}
                         className="flex min-h-11 w-full items-center justify-between gap-3 border-t border-dashed border-ov-line px-4 py-2.5 text-left text-[13px] text-ov-t2 transition-colors duration-150 hover:bg-ov-s2 hover:text-ov-t1 sm:px-5"
                       >

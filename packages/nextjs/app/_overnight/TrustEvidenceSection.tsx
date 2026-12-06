@@ -160,9 +160,11 @@ export function TrustEvidenceSection({
                         HCS #{r.sequence}
                       </button>
                       <span className="text-[13px] text-ov-t2">{who}</span>
-                      <ExternalLink href={mirrorMessage(s.topic, r.sequence)} className="text-[13px]">
-                        Mirror node
-                      </ExternalLink>
+                      {s.topic && (
+                        <ExternalLink href={mirrorMessage(s.topic, r.sequence)} className="text-[13px]">
+                          Mirror node
+                        </ExternalLink>
+                      )}
                     </span>
                   ))}
                 </span>
