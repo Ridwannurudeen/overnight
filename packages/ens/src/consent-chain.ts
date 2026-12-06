@@ -71,6 +71,7 @@ export async function readConsent(
   account: Address,
   blockNumber: bigint,
   chain: AccountChainReader,
+  timestamp?: bigint,
 ): Promise<ConsentVerdict> {
   const { listing, proof } = await readConsentRecords(
     client,
@@ -78,14 +79,14 @@ export async function readConsent(
     account,
     blockNumber,
   );
-  const block = await client.getBlock({ blockNumber });
+  const now = timestamp ?? (await client.getBlock({ blockNumber })).timestamp;
   return verifyConsent({
     node: namehash(name),
     account,
     accountChainId: hederaTestnetChainId,
     listing,
     proof,
-    now: block.timestamp,
+    now,
     chain,
   });
 }
@@ -105,6 +106,77 @@ export type ConsentCheckpoint = ConsentIntent & {
   signed: TransactionSerialized | null;
   block: { number: string; hash: Hex; status: "success" | "reverted" } | null;
 };
+
+/**
+ * Everything that must hold immediately before a consent transaction is first relayed, on the
+ * first attempt and again on every resume that has not yet reached the chain.
+ */
+async function checkPublication(
+  client: Reader,
+  chain: AccountChainReader,
+  intent: ConsentIntent,
+) {
+  const { name, resolver, account, proof } = intent;
+  const node = namehash(name);
+  const listing = encodeAccountList([account]);
+  const { expiresAt, signature } = decodeConsentProof(proof);
+  const entry = await locate(client, name);
+  const onChain = nonzeroAddress(
+    await client.readContract({
+      address: entry.registry,
+      abi: registryAbi,
+      functionName: "getResolver",
+      args: [entry.label],
+    }),
+    "lender resolver",
+  );
+  if (!isAddressEqual(onChain, resolver))
+    throw new Error("The lender resolver differs from the consent intent.");
+  const observation = await observeAccount(chain, account);
+  if (observation.code !== "0x") {
+    const verdict = await chain.isValidSignature(
+      account,
+      consentDigest({
+        node,
+        account,
+        accountChainId: hederaTestnetChainId,
+        expiresAt,
+      }),
+      signature,
+      observation.blockNumber,
+    );
+    throw new ContractAccountError(account, observation, verdict);
+  }
+  const head = await client.getBlock();
+  const existing = await readConsentRecords(
+    client,
+    name,
+    account,
+    head.number,
+  );
+  if (!isAddressEqual(existing.resolver, resolver))
+    throw new Error("The name resolves through a different resolver.");
+  if (size(existing.listing) > 0 && existing.listing !== listing) {
+    throw new Error(
+      "A different accounts[296] listing already exists; refusing to replace it.",
+    );
+  }
+  const verdict = await verifyConsent({
+    node,
+    account,
+    accountChainId: hederaTestnetChainId,
+    listing,
+    proof,
+    now: head.timestamp,
+    chain,
+    observation,
+  });
+  if (verdict.status !== "valid") {
+    throw new Error(
+      `The consent proof does not verify: ${verdict.status === "invalid" ? verdict.reason : "missing"}`,
+    );
+  }
+}
 
 /**
  * Journaled write of the listing and the signed proof for one account, modelled on publishRunNotice.
@@ -127,7 +199,6 @@ export async function publishConsent(
   const { name, resolver, account, proof } = intent;
   if (normalizedName(name) !== name) throw new Error("Invalid consent intent.");
   const owner = wallet.account.address;
-  const node = namehash(name);
   const listing = encodeAccountList([account]);
   const data = encodeFunctionData({
     abi: resolverAbi,
@@ -154,63 +225,7 @@ export async function publishConsent(
   const call = { to: resolver, data };
   let state = journal.read();
   if (state === undefined) {
-    const { expiresAt, signature } = decodeConsentProof(proof);
-    const entry = await locate(client, name);
-    const onChain = nonzeroAddress(
-      await client.readContract({
-        address: entry.registry,
-        abi: registryAbi,
-        functionName: "getResolver",
-        args: [entry.label],
-      }),
-      "lender resolver",
-    );
-    if (!isAddressEqual(onChain, resolver))
-      throw new Error("The lender resolver differs from the consent intent.");
-    const observation = await observeAccount(chain, account);
-    if (observation.code !== "0x") {
-      const verdict = await chain.isValidSignature(
-        account,
-        consentDigest({
-          node,
-          account,
-          accountChainId: hederaTestnetChainId,
-          expiresAt,
-        }),
-        signature,
-        observation.blockNumber,
-      );
-      throw new ContractAccountError(account, observation, verdict);
-    }
-    const head = await client.getBlock();
-    const existing = await readConsentRecords(
-      client,
-      name,
-      account,
-      head.number,
-    );
-    if (!isAddressEqual(existing.resolver, resolver))
-      throw new Error("The name resolves through a different resolver.");
-    if (size(existing.listing) > 0 && existing.listing !== listing) {
-      throw new Error(
-        "A different accounts[296] listing already exists; refusing to replace it.",
-      );
-    }
-    const verdict = await verifyConsent({
-      node,
-      account,
-      accountChainId: hederaTestnetChainId,
-      listing,
-      proof,
-      now: head.timestamp,
-      chain,
-      observation,
-    });
-    if (verdict.status !== "valid") {
-      throw new Error(
-        `The consent proof does not verify: ${verdict.status === "invalid" ? verdict.reason : "missing"}`,
-      );
-    }
+    await checkPublication(client, chain, intent);
     await authorize();
     await client.call({ account: owner, ...call });
     const request = await wallet.prepareTransactionRequest(call);
@@ -258,6 +273,7 @@ export async function publishConsent(
       state.signed,
       call,
       async () => {
+        await checkPublication(client, chain, intent);
         await authorize();
         await client.call({ account: owner, ...call });
         return true;

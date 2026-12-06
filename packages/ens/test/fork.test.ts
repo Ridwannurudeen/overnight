@@ -22,6 +22,7 @@ import { addressQuery, allRoles, createLender, dnsName, editRoles, profileAbi, p
 import { deployment } from "../src/deployment.js";
 import { createBetaDirectory, createDirectoryChild } from "../src/directory.js";
 import { discoverLenders } from "../src/index.js";
+import type { AccountChainReader } from "../src/consent.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
 
@@ -247,7 +248,8 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   const parent = `overnight-fork-${Date.now()}.eth`;
   const checkpoint = `.register-${parent.slice(0, -4)}.json`;
   t.after(() => { if (existsSync(checkpoint)) unlinkSync(checkpoint); });
-  const options = { rpcUrl };
+  const accountChain: AccountChainReader = { pin: async () => 1n, getCode: async () => "0x", isValidSignature: async () => null };
+  const options = { rpcUrl, accountChain };
   const records: LenderRecords = {
     rateBps: 450, haircutBps: 2000, liquidationThresholdBps: 9900, callFloorBps: 8000, maxPrincipalCents: 10000000n, maxTermDays: 30,
     repaymentPreference: "USDC on Hedera testnet", hederaAccountId: "0.0.123456",
@@ -395,10 +397,9 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       const call = req.params?.[0];
       if (req.method !== "eth_call" || typeof call !== "object" || !isAddressEqual(call.to, deployment.universalResolver)
           || !call.data.includes(dnsName(a.name).slice(2))) return;
-      changed++;
-      change(reply);
+      if (changed++ === 0) change(reply);
     }, check);
-    assert.equal(changed, 1, "The fixture must change exactly one lender's resolver reply");
+    assert(changed >= 1, "The fixture must change the lender's records reply; a rejected lender is never read for consent");
   }
   function replaceNotice(raw: Hex, bytes: Hex): Hex {
     const [data, resolver] = decodeFunctionResult({ abi: universalAbi, functionName: "resolve", data: raw });
@@ -450,7 +451,7 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
       assert.deepEqual(result.rejected, []);
     });
     assert.equal(heads, 2);
-    assert.equal(reads, 2);
+    assert.equal(reads, 3);
   });
 
   for (const mismatches of [1, 3]) {

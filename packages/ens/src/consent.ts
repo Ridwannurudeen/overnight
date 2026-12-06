@@ -142,7 +142,14 @@ export type AccountChainReader = {
   ): Promise<Hex | null>;
 };
 
-export type AccountObservation = { blockNumber: bigint; code: Hex };
+export type AccountObservation = {
+  account: Address;
+  chainId: number;
+  blockNumber: bigint;
+  code: Hex;
+};
+
+const codeShape = /^0x(?:[0-9a-f]{2})*$/;
 
 /** Reads the account's code once, at one pinned block. Callers must not classify the account from a second read. */
 export async function observeAccount(
@@ -150,7 +157,15 @@ export async function observeAccount(
   account: Address,
 ): Promise<AccountObservation> {
   const blockNumber = await chain.pin();
-  return { blockNumber, code: await chain.getCode(account, blockNumber) };
+  const code = (await chain.getCode(account, blockNumber)).toLowerCase();
+  if (!codeShape.test(code))
+    throw new Error("Malformed code result from the account chain");
+  return {
+    account,
+    chainId: hederaTestnetChainId,
+    blockNumber,
+    code: code as Hex,
+  };
 }
 
 export class ContractAccountError extends Error {
@@ -214,8 +229,15 @@ export async function verifyConsent(input: {
     expiresAt,
     recordsChainId: input.recordsChainId,
   });
+  if (input.accountChainId !== hederaTestnetChainId)
+    return invalid("The account chain is not Hedera testnet");
   const observed =
     input.observation ?? (await observeAccount(input.chain, input.account));
+  if (
+    !isAddressEqual(observed.account, input.account) ||
+    observed.chainId !== input.accountChainId
+  )
+    throw new Error("The code observation is for a different account or chain");
   if (observed.code !== "0x") {
     const result = await input.chain.isValidSignature(
       input.account,
@@ -268,7 +290,7 @@ export function createAccountChainReader(
         method: "eth_getCode",
         params: [address, toHex(blockNumber)],
       });
-      if (typeof code !== "string" || !isHex(code))
+      if (typeof code !== "string" || !codeShape.test(code.toLowerCase()))
         throw new Error("Malformed code result from the account chain");
       return code.toLowerCase() as Hex;
     },

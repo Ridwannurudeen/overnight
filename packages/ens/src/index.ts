@@ -37,7 +37,7 @@ export async function discoverLenders(parentInput: string, options: { rpcUrl?: s
     try {
       const head = await client.getBlock({ blockTag: "latest" });
       if (typeof head.number !== "bigint" || head.number < 0n || !/^0x[\da-f]{64}$/i.test(head.hash ?? "")) continue;
-      const scan = await discoverAtBlock(client, parent, head.number, accountChain).then(
+      const scan = await discoverAtBlock(client, parent, head.number, accountChain, head.timestamp).then(
         result => ({ result }),
         (error: unknown) => {
           if (discoveryErrorKind(error) !== "snapshot") throw error;
@@ -55,7 +55,7 @@ export async function discoverLenders(parentInput: string, options: { rpcUrl?: s
   throw new Error("Discovery snapshot changed in three consecutive attempts");
 }
 
-export async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint, accountChain?: AccountChainReader): Promise<DiscoveryResult> {
+export async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint, accountChain?: AccountChainReader, blockTimestamp?: bigint): Promise<DiscoveryResult> {
   await verifyDeployment(client, blockNumber);
   const entry = await locate(client, parent, blockNumber);
   const registry = nonzeroAddress(await client.readContract({ address: entry.registry, abi: registryAbi, functionName: "getSubregistry", args: [entry.label], blockNumber }), "parent subregistry");
@@ -102,8 +102,8 @@ export async function discoverAtBlock(client: Reader, parent: string, blockNumbe
         catch { throw new Error(`Invalid UTF-8 in text record: ${key}`); }
       }));
       const records = parseRecords(texts, nativeAddress, contractAddress);
-      const consent = accountChain ? await readConsent(client, name, account, blockNumber, accountChain) : { status: "missing" as const };
-      result.lenders.push({ name, account, resolver, ...records, consent: consent.status, ...(consent.status === "invalid" ? { consentReason: consent.reason } : {}) });
+      const consent = accountChain ? await readConsent(client, name, account, blockNumber, accountChain, blockTimestamp) : undefined;
+      result.lenders.push({ name, account, resolver, ...records, ...(consent ? { consent: consent.status } : {}), ...(consent?.status === "invalid" ? { consentReason: consent.reason } : {}) });
     } catch (error) {
       if (discoveryErrorKind(error) !== "snapshot") throw error;
       result.rejected.push({ name, reason: error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error) });

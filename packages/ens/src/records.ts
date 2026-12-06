@@ -45,7 +45,7 @@ export interface LenderTerms extends LenderRecords {
   name: string;
   account: Address;
   resolver: Address;
-  consent: "valid" | "missing" | "invalid";
+  consent?: "valid" | "missing" | "invalid";
   consentReason?: string;
 }
 
