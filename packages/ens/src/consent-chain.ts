@@ -1,8 +1,13 @@
 import {
   decodeFunctionResult,
   encodeFunctionData,
+  isAddressEqual,
+  keccak256,
+  parseTransaction,
+  size,
   type Address,
   type Hex,
+  type TransactionSerialized,
 } from "viem";
 import { namehash } from "viem/ens";
 import { registryAbi, resolverAbi } from "./abis.js";
@@ -11,32 +16,34 @@ import {
   locate,
   profileAbi,
   resolveCalls,
-  send,
   verifyDeployment,
   type Reader,
   type Writer,
 } from "./chain.js";
 import {
+  ContractAccountError,
   accountListKey,
   accountProofKey,
+  consentDigest,
+  decodeConsentProof,
   encodeAccountList,
   hederaTestnetChainId,
+  observeAccount,
   verifyConsent,
   type AccountChainReader,
   type ConsentVerdict,
 } from "./consent.js";
 import { normalizedName, nonzeroAddress } from "./records.js";
+import { relaySaved, verifyCall } from "./registration.js";
 
 export type ConsentStatus = ConsentVerdict["status"];
 
-/** Reads the ENSIP-28 records for `account` at `blockNumber` and judges them at that block's time. */
-export async function readConsent(
+async function readConsentRecords(
   client: Reader,
   name: string,
   account: Address,
   blockNumber: bigint,
-  chain: AccountChainReader,
-): Promise<ConsentVerdict> {
+) {
   const node = namehash(name);
   const calls = [
     accountListKey(hederaTestnetChainId),
@@ -54,9 +61,26 @@ export async function readConsent(
   const [listing, proof] = resolved.results.map((data) =>
     decodeFunctionResult({ abi: profileAbi, functionName: "data", data }),
   );
+  return { resolver: resolved.resolver, listing, proof };
+}
+
+/** Reads the ENSIP-28 records for `account` at `blockNumber` and judges them at that block's time. */
+export async function readConsent(
+  client: Reader,
+  name: string,
+  account: Address,
+  blockNumber: bigint,
+  chain: AccountChainReader,
+): Promise<ConsentVerdict> {
+  const { listing, proof } = await readConsentRecords(
+    client,
+    name,
+    account,
+    blockNumber,
+  );
   const block = await client.getBlock({ blockNumber });
   return verifyConsent({
-    node,
+    node: namehash(name),
     account,
     accountChainId: hederaTestnetChainId,
     listing,
@@ -66,76 +90,225 @@ export async function readConsent(
   });
 }
 
-/** Writes the listing and the signed proof for one account. Refuses a proof that would not verify, and any account with code. */
+export type ConsentIntent = {
+  name: string;
+  resolver: Address;
+  account: Address;
+  proof: Hex;
+};
+export type ConsentCheckpoint = ConsentIntent & {
+  chainId: 11155111;
+  owner: Address;
+  data: Hex;
+  hash: Hex;
+  nonce: number;
+  signed: TransactionSerialized | null;
+  block: { number: string; hash: Hex; status: "success" | "reverted" } | null;
+};
+
+/**
+ * Journaled write of the listing and the signed proof for one account, modelled on publishRunNotice.
+ * It never writes for an account with code (the caller gets a ContractAccountError carrying the
+ * isValidSignature verdict), never replaces a different existing listing, and verifies both records
+ * at the canonical receipt block.
+ */
 export async function publishConsent(
   client: Reader,
   wallet: Writer,
-  input: string,
-  account: Address,
-  proof: Hex,
+  intent: ConsentIntent,
+  journal: {
+    read(): ConsentCheckpoint | undefined;
+    save(value: ConsentCheckpoint): void;
+  },
   chain: AccountChainReader,
+  authorize: () => Promise<void>,
 ) {
   await verifyDeployment(client);
-  const name = normalizedName(input);
-  const code = await chain.getCode(account);
-  if (code && code !== "0x") {
-    throw new Error(
-      "The account has code on the Hedera testnet; stop and take the decision to the owner",
-    );
-  }
-  const block = await client.getBlock();
-  const verdict = await verifyConsent({
-    node: namehash(name),
-    account,
-    accountChainId: hederaTestnetChainId,
-    listing: encodeAccountList([account]),
-    proof,
-    now: block.timestamp,
-    chain,
+  const { name, resolver, account, proof } = intent;
+  if (normalizedName(name) !== name) throw new Error("Invalid consent intent.");
+  const owner = wallet.account.address;
+  const node = namehash(name);
+  const listing = encodeAccountList([account]);
+  const data = encodeFunctionData({
+    abi: resolverAbi,
+    functionName: "multicall",
+    args: [
+      [
+        encodeFunctionData({
+          abi: resolverAbi,
+          functionName: "setData",
+          args: [dnsName(name), accountListKey(hederaTestnetChainId), listing],
+        }),
+        encodeFunctionData({
+          abi: resolverAbi,
+          functionName: "setData",
+          args: [
+            dnsName(name),
+            accountProofKey(hederaTestnetChainId, account),
+            proof,
+          ],
+        }),
+      ],
+    ],
   });
-  if (verdict.status !== "valid") {
+  const call = { to: resolver, data };
+  let state = journal.read();
+  if (state === undefined) {
+    const { expiresAt, signature } = decodeConsentProof(proof);
+    const entry = await locate(client, name);
+    const onChain = nonzeroAddress(
+      await client.readContract({
+        address: entry.registry,
+        abi: registryAbi,
+        functionName: "getResolver",
+        args: [entry.label],
+      }),
+      "lender resolver",
+    );
+    if (!isAddressEqual(onChain, resolver))
+      throw new Error("The lender resolver differs from the consent intent.");
+    const observation = await observeAccount(chain, account);
+    if (observation.code !== "0x") {
+      const verdict = await chain.isValidSignature(
+        account,
+        consentDigest({
+          node,
+          account,
+          accountChainId: hederaTestnetChainId,
+          expiresAt,
+        }),
+        signature,
+        observation.blockNumber,
+      );
+      throw new ContractAccountError(account, observation, verdict);
+    }
+    const head = await client.getBlock();
+    const existing = await readConsentRecords(
+      client,
+      name,
+      account,
+      head.number,
+    );
+    if (!isAddressEqual(existing.resolver, resolver))
+      throw new Error("The name resolves through a different resolver.");
+    if (size(existing.listing) > 0 && existing.listing !== listing) {
+      throw new Error(
+        "A different accounts[296] listing already exists; refusing to replace it.",
+      );
+    }
+    const verdict = await verifyConsent({
+      node,
+      account,
+      accountChainId: hederaTestnetChainId,
+      listing,
+      proof,
+      now: head.timestamp,
+      chain,
+      observation,
+    });
+    if (verdict.status !== "valid") {
+      throw new Error(
+        `The consent proof does not verify: ${verdict.status === "invalid" ? verdict.reason : "missing"}`,
+      );
+    }
+    await authorize();
+    await client.call({ account: owner, ...call });
+    const request = await wallet.prepareTransactionRequest(call);
+    const signed = await wallet.signTransaction(request);
+    state = {
+      ...intent,
+      chainId: 11155111,
+      owner,
+      data,
+      nonce: request.nonce,
+      signed,
+      hash: keccak256(signed),
+      block: null,
+    };
+    journal.save(state);
+  }
+  if (
+    state.chainId !== 11155111 ||
+    state.name !== name ||
+    !isAddressEqual(state.resolver, resolver) ||
+    !isAddressEqual(state.account, account) ||
+    state.proof !== proof ||
+    !isAddressEqual(state.owner, owner) ||
+    state.data !== data ||
+    !/^0x[0-9a-f]{64}$/i.test(state.hash) ||
+    !Number.isSafeInteger(state.nonce) ||
+    state.nonce < 0 ||
+    (state.signed === null
+      ? !state.block || !["success", "reverted"].includes(state.block.status)
+      : state.block !== null ||
+        keccak256(state.signed) !== state.hash ||
+        parseTransaction(state.signed).nonce !== state.nonce)
+  ) {
     throw new Error(
-      `The consent proof does not verify: ${verdict.status === "invalid" ? verdict.reason : "missing"}`,
+      "The saved consent differs from the original publication intent.",
     );
   }
-  const entry = await locate(client, name);
-  const resolver = nonzeroAddress(
-    await client.readContract({
-      address: entry.registry,
-      abi: registryAbi,
-      functionName: "getResolver",
-      args: [entry.label],
-    }),
-    "lender resolver",
-  );
-  const calls = [
-    encodeFunctionData({
-      abi: resolverAbi,
-      functionName: "setData",
-      args: [
-        dnsName(name),
-        accountListKey(hederaTestnetChainId),
-        encodeAccountList([account]),
-      ],
-    }),
-    encodeFunctionData({
-      abi: resolverAbi,
-      functionName: "setData",
-      args: [
-        dnsName(name),
-        accountProofKey(hederaTestnetChainId, account),
-        proof,
-      ],
-    }),
-  ];
-  return send(
+  let status = state.block?.status;
+  let observedBlock = state.block ?? undefined;
+  if (state.signed) {
+    const result = await relaySaved(
+      client,
+      wallet,
+      state.hash,
+      state.signed,
+      call,
+      async () => {
+        await authorize();
+        await client.call({ account: owner, ...call });
+        return true;
+      },
+    );
+    status = result?.status;
+    if (result)
+      observedBlock = {
+        number: String(result.blockNumber),
+        hash: result.blockHash,
+        status: result.status,
+      };
+  }
+  const receipt = await verifyCall(
     client,
-    wallet,
-    resolver,
-    encodeFunctionData({
-      abi: resolverAbi,
-      functionName: "multicall",
-      args: [calls],
-    }),
+    owner,
+    state.hash,
+    call,
+    status === "reverted"
+      ? undefined
+      : async (block) => {
+          const written = await readConsentRecords(
+            client,
+            name,
+            account,
+            block,
+          );
+          if (
+            !isAddressEqual(written.resolver, resolver) ||
+            written.listing !== listing ||
+            written.proof !== proof.toLowerCase()
+          ) {
+            throw new Error(
+              "The confirmed consent records did not match the lender's transaction",
+            );
+          }
+        },
+    { nonce: state.nonce, block: observedBlock, status },
   );
+  if (state.signed) {
+    journal.save({
+      ...state,
+      signed: null,
+      block: {
+        number: String(receipt.blockNumber),
+        hash: receipt.blockHash,
+        status: receipt.status,
+      },
+    });
+  }
+  if (receipt.status !== "success")
+    throw new Error("The consent transaction reverted.");
+  return receipt;
 }

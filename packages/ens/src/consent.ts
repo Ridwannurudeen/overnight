@@ -6,12 +6,15 @@ import {
   encodeAbiParameters,
   getAddress,
   hashTypedData,
+  hexToBigInt,
   http,
   isAddressEqual,
+  isHex,
   parseAbi,
   recoverTypedDataAddress,
   size,
   slice,
+  toHex,
   type Address,
   type Hex,
   type LocalAccount,
@@ -90,20 +93,15 @@ export function decodeConsentProof(value: Hex): {
   return { expiresAt, signature };
 }
 
-export type ConsentSigner = Pick<LocalAccount, "address" | "signTypedData">;
-
-export async function signConsent(input: {
-  signer: ConsentSigner;
+type ConsentMessage = {
   node: Hex;
   account: Address;
   accountChainId: number;
   expiresAt: bigint;
   recordsChainId?: number;
-}): Promise<Hex> {
-  if (!isAddressEqual(input.signer.address, input.account)) {
-    throw new Error("The consent signer must be the listed account itself");
-  }
-  const signature = await input.signer.signTypedData({
+};
+const consentTyped = (input: ConsentMessage) =>
+  ({
     domain: consentDomain(input.recordsChainId ?? sepoliaChainId),
     types: consentTypes,
     primaryType: "Consent",
@@ -113,19 +111,59 @@ export async function signConsent(input: {
       account: input.account,
       expiresAt: input.expiresAt,
     },
-  });
+  }) as const;
+
+export const consentDigest = (input: ConsentMessage): Hex =>
+  hashTypedData(consentTyped(input));
+
+export type ConsentSigner = Pick<LocalAccount, "address" | "signTypedData">;
+
+export async function signConsent(
+  input: ConsentMessage & { signer: ConsentSigner },
+): Promise<Hex> {
+  if (!isAddressEqual(input.signer.address, input.account)) {
+    throw new Error("The consent signer must be the listed account itself");
+  }
+  const signature = await input.signer.signTypedData(consentTyped(input));
   return encodeConsentProof(input.expiresAt, signature);
 }
 
 export type AccountChainReader = {
-  getCode(address: Address): Promise<Hex | undefined>;
+  /** Confirms the endpoint serves chain 296 and returns one block to pin every later read to. */
+  pin(): Promise<bigint>;
+  /** The code at the pinned block, "0x" when there is none. A malformed result must throw. */
+  getCode(address: Address, blockNumber: bigint): Promise<Hex>;
   /** The four-byte return value, or null when the contract reverted. A provider failure must throw. */
   isValidSignature(
     address: Address,
     hash: Hex,
     signature: Hex,
+    blockNumber: bigint,
   ): Promise<Hex | null>;
 };
+
+export type AccountObservation = { blockNumber: bigint; code: Hex };
+
+/** Reads the account's code once, at one pinned block. Callers must not classify the account from a second read. */
+export async function observeAccount(
+  chain: AccountChainReader,
+  account: Address,
+): Promise<AccountObservation> {
+  const blockNumber = await chain.pin();
+  return { blockNumber, code: await chain.getCode(account, blockNumber) };
+}
+
+export class ContractAccountError extends Error {
+  constructor(
+    readonly account: Address,
+    readonly observation: AccountObservation,
+    readonly verdict: Hex | null,
+  ) {
+    super(
+      "The account has code on the Hedera testnet; stop and take the decision to the owner",
+    );
+  }
+}
 
 export type ConsentVerdict =
   | { status: "valid" }
@@ -144,6 +182,7 @@ export async function verifyConsent(input: {
   proof?: Hex;
   now: bigint;
   chain: AccountChainReader;
+  observation?: AccountObservation;
   recordsChainId?: number;
 }): Promise<ConsentVerdict> {
   if (!input.listing || size(input.listing) === 0) return { status: "missing" };
@@ -168,23 +207,21 @@ export async function verifyConsent(input: {
   if (input.now >= expiresAt) return invalid("The consent has expired");
   if (expiresAt > input.now + maxLifetimeSeconds)
     return invalid("The consent lasts longer than two years");
-  const typed = {
-    domain: consentDomain(input.recordsChainId ?? sepoliaChainId),
-    types: consentTypes,
-    primaryType: "Consent",
-    message: {
-      node: input.node,
-      accountChainId: BigInt(input.accountChainId),
-      account: input.account,
-      expiresAt,
-    },
-  } as const;
-  const code = await input.chain.getCode(input.account);
-  if (code && code !== "0x") {
+  const typed = consentTyped({
+    node: input.node,
+    account: input.account,
+    accountChainId: input.accountChainId,
+    expiresAt,
+    recordsChainId: input.recordsChainId,
+  });
+  const observed =
+    input.observation ?? (await observeAccount(input.chain, input.account));
+  if (observed.code !== "0x") {
     const result = await input.chain.isValidSignature(
       input.account,
       hashTypedData(typed),
       signature,
+      observed.blockNumber,
     );
     return result !== null && result.toLowerCase() === erc1271Magic
       ? { status: "valid" }
@@ -213,14 +250,36 @@ export function createAccountChainReader(
     transport: http(rpcUrl, { retryCount: 0, timeout: 30_000 }),
   });
   return {
-    getCode: (address) => client.getCode({ address }),
-    async isValidSignature(address, hash, signature) {
+    async pin() {
+      const id: unknown = await client.request({ method: "eth_chainId" });
+      if (
+        typeof id !== "string" ||
+        !isHex(id) ||
+        hexToBigInt(id) !== BigInt(hederaTestnetChainId)
+      ) {
+        throw new Error(
+          `The account-chain endpoint is not Hedera testnet chain ${hederaTestnetChainId}`,
+        );
+      }
+      return client.getBlockNumber({ cacheTime: 0 });
+    },
+    async getCode(address, blockNumber) {
+      const code: unknown = await client.request({
+        method: "eth_getCode",
+        params: [address, toHex(blockNumber)],
+      });
+      if (typeof code !== "string" || !isHex(code))
+        throw new Error("Malformed code result from the account chain");
+      return code.toLowerCase() as Hex;
+    },
+    async isValidSignature(address, hash, signature, blockNumber) {
       try {
         return await client.readContract({
           address,
           abi: erc1271Abi,
           functionName: "isValidSignature",
           args: [hash, signature],
+          blockNumber,
         });
       } catch (error) {
         if (
@@ -233,4 +292,3 @@ export function createAccountChainReader(
     },
   };
 }
-

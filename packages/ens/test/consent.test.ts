@@ -7,6 +7,7 @@ import {
   accountListKey,
   accountProofKey,
   consentDomain,
+  createAccountChainReader,
   decodeAccountList,
   decodeConsentProof,
   encodeAccountList,
@@ -34,7 +35,7 @@ const expiresAt = now + 90n * 86400n;
 const owner = privateKeyToAccount(generatePrivateKey());
 const stranger = privateKeyToAccount(generatePrivateKey());
 const eoaChain: AccountChainReader = {
-  getCode: async () => "0x",
+  pin: async () => 100n, getCode: async () => "0x",
   isValidSignature: async () => {
     throw new Error("an account without code must never reach ERC-1271");
   },
@@ -207,7 +208,7 @@ test("malformed proof bytes and signatures are invalid", async () => {
 test("an account with code is judged by ERC-1271 only, with no fallback to the key", async () => {
   const hashes: Hex[] = [];
   const contract = (result: Hex | null): AccountChainReader => ({
-    getCode: async () => "0x6001",
+    pin: async () => 100n, getCode: async () => "0x6001",
     isValidSignature: async (_address, hash) => {
       hashes.push(hash);
       return result;
@@ -230,17 +231,57 @@ test("an account with code is judged by ERC-1271 only, with no fallback to the k
 
 test("a failed account-chain read throws and is never treated as valid", async () => {
   const down: AccountChainReader = {
-    getCode: async () => {
+    pin: async () => 100n, getCode: async () => {
       throw new Error("hashio unavailable");
     },
     isValidSignature: async () => null,
   };
   await assert.rejects(check({ chain: down }), /hashio unavailable/);
   const broken: AccountChainReader = {
-    getCode: async () => "0x6001",
+    pin: async () => 100n, getCode: async () => "0x6001",
     isValidSignature: async () => {
       throw new Error("rpc timeout");
     },
   };
   await assert.rejects(check({ chain: broken }), /rpc timeout/);
+});
+
+test("the code read and the ERC-1271 call use the one pinned block, and the pin is taken once", async () => {
+  const seen: string[] = [];
+  const chain: AccountChainReader = {
+    pin: async () => {
+      seen.push("pin");
+      return 4242n;
+    },
+    getCode: async (_account, block) => {
+      seen.push(`code@${block}`);
+      return "0x6001";
+    },
+    isValidSignature: async (_account, _hash, _signature, block) => {
+      seen.push(`1271@${block}`);
+      return erc1271Magic;
+    },
+  };
+  assert.deepEqual(await check({ chain }), { status: "valid" });
+  assert.deepEqual(seen, ["pin", "code@4242", "1271@4242"]);
+});
+
+test("the Hedera reader refuses a wrong chain id and a malformed code result", async t => {
+  const url = "https://hedera-fixture.invalid/";
+  let chainId = "0x128";
+  let code: unknown = "0x";
+  t.mock.method(globalThis, "fetch", async (_url: Parameters<typeof fetch>[0], init: RequestInit) => {
+    const { id, method } = JSON.parse(String(init.body));
+    const result = method === "eth_chainId" ? chainId : method === "eth_blockNumber" ? "0x64" : code;
+    return Response.json({ jsonrpc: "2.0", id, result });
+  });
+  const reader = createAccountChainReader(url);
+  assert.equal(await reader.pin(), 100n);
+  chainId = "0x1";
+  await assert.rejects(reader.pin(), /chain 296/);
+  assert.equal(await reader.getCode(owner.address, 100n), "0x");
+  code = "0x6001";
+  assert.equal(await reader.getCode(owner.address, 100n), "0x6001");
+  code = null;
+  await assert.rejects(reader.getCode(owner.address, 100n), /Malformed code result/);
 });

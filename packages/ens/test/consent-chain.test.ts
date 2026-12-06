@@ -17,7 +17,7 @@ const name = "alpha.overnight.eth";
 const lender = privateKeyToAccount(generatePrivateKey());
 const now = 1_800_000_000n;
 const noCode: AccountChainReader = {
-  getCode: async () => "0x",
+  pin: async () => 100n, getCode: async () => "0x",
   isValidSignature: async () => null,
 };
 
@@ -89,7 +89,7 @@ test("another name's proof copied onto this name reads as invalid", async () => 
 
 test("an unreachable account chain aborts the read", async () => {
   const down: AccountChainReader = {
-    getCode: async () => {
+    pin: async () => 100n, getCode: async () => {
       throw new Error("hashio unavailable");
     },
     isValidSignature: async () => null,
