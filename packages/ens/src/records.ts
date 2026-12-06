@@ -1,4 +1,12 @@
-import { concat, getAddress, isAddress, size, toHex, type Address, type Hex } from "viem";
+import {
+  concat,
+  getAddress,
+  isAddress,
+  size,
+  toHex,
+  type Address,
+  type Hex,
+} from "viem";
 import { normalize } from "viem/ens";
 
 export const recordPrefix = "xyz.gudman.overnight";
@@ -37,6 +45,8 @@ export interface LenderTerms extends LenderRecords {
   name: string;
   account: Address;
   resolver: Address;
+  consent: "valid" | "missing" | "invalid";
+  consentReason?: string;
 }
 
 export function normalizedName(value: string): string {
@@ -49,63 +59,100 @@ export function normalizedName(value: string): string {
 
 export function encodeHederaAccount(value: string): Hex {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) {
-    throw new Error("hederaAccountId must be a canonical numeric shard.realm.account");
+    throw new Error(
+      "hederaAccountId must be a canonical numeric shard.realm.account",
+    );
   }
   const [shard, realm, account] = value.split(".").map(BigInt);
-  if (shard > 0xffffffffn || realm > 0xffffffffffffffffn || account > 0xffffffffffffffffn || account === 0n) {
+  if (
+    shard > 0xffffffffn ||
+    realm > 0xffffffffffffffffn ||
+    account > 0xffffffffffffffffn ||
+    account === 0n
+  ) {
     throw new Error("hederaAccountId is outside the supported numeric range");
   }
-  return concat([toHex(shard, { size: 4 }), toHex(realm, { size: 8 }), toHex(account, { size: 8 })]);
+  return concat([
+    toHex(shard, { size: 4 }),
+    toHex(realm, { size: 8 }),
+    toHex(account, { size: 8 }),
+  ]);
 }
 
 export function decodeHederaAccount(value: Hex): string {
-  if (size(value) !== 20) throw new Error("Missing or malformed Hedera account address record (coin type 3030)");
+  if (size(value) !== 20)
+    throw new Error(
+      "Missing or malformed Hedera account address record (coin type 3030)",
+    );
   const id = `${BigInt(`0x${value.slice(2, 10)}`)}.${BigInt(`0x${value.slice(10, 26)}`)}.${BigInt(`0x${value.slice(26)}`)}`;
   encodeHederaAccount(id);
   return id;
 }
 
 export function nonzeroAddress(value: string, field: string): Address {
-  if (!isAddress(value) || BigInt(value) === 0n) throw new Error(`Missing or malformed ${field}`);
+  if (!isAddress(value) || BigInt(value) === 0n)
+    throw new Error(`Missing or malformed ${field}`);
   return getAddress(value);
 }
 
-export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, contractAddress: Hex): LenderRecords {
+export function parseRecords(
+  texts: Record<string, string>,
+  nativeAddress: Hex,
+  contractAddress: Hex,
+): LenderRecords {
   const required = (key: string, byteLimit: number): string => {
     const value = texts[key];
-    if (value !== undefined && Buffer.byteLength(value, "utf8") > byteLimit) throw new Error(`Text record exceeds ${byteLimit} bytes: ${key}`);
+    if (value !== undefined && Buffer.byteLength(value, "utf8") > byteLimit)
+      throw new Error(`Text record exceeds ${byteLimit} bytes: ${key}`);
     if (!value?.trim()) throw new Error(`Missing required text record: ${key}`);
     return value;
   };
   const integer = (key: string): bigint => {
     const value = required(key, 30);
-    if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error(`Malformed unsigned integer: ${key}`);
+    if (!/^(0|[1-9]\d*)$/.test(value))
+      throw new Error(`Malformed unsigned integer: ${key}`);
     return BigInt(value);
   };
-  const safeInteger = (key: string, minimum: bigint, maximum = BigInt(Number.MAX_SAFE_INTEGER)): number => {
+  const safeInteger = (
+    key: string,
+    minimum: bigint,
+    maximum = BigInt(Number.MAX_SAFE_INTEGER),
+  ): number => {
     const value = integer(key);
-    if (value < minimum || value > maximum) throw new Error(`Out-of-range integer: ${key}`);
+    if (value < minimum || value > maximum)
+      throw new Error(`Out-of-range integer: ${key}`);
     return Number(value);
   };
   const maxPrincipalCents = integer(keys.maxPrincipalCents);
-  if (maxPrincipalCents === 0n) throw new Error(`Out-of-range integer: ${keys.maxPrincipalCents}`);
+  if (maxPrincipalCents === 0n)
+    throw new Error(`Out-of-range integer: ${keys.maxPrincipalCents}`);
   const agentEndpoints: LenderRecords["agentEndpoints"] = {};
   for (const protocol of endpointProtocols) {
     const key = `agent-endpoint[${protocol}]`;
     const value = texts[key];
     if (!value) continue;
-    if (Buffer.byteLength(value, "utf8") > 512) throw new Error(`Endpoint exceeds 512 bytes: ${key}`);
+    if (Buffer.byteLength(value, "utf8") > 512)
+      throw new Error(`Endpoint exceeds 512 bytes: ${key}`);
     let url: URL;
-    try { url = new URL(value); } catch { throw new Error(`Malformed endpoint URL: ${key}`); }
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`Malformed endpoint URL: ${key}`);
+    }
     if (!["https:", "http:", "ipfs:"].includes(url.protocol) || !url.hostname) {
       throw new Error(`Unsupported endpoint URL: ${key}`);
     }
     agentEndpoints[protocol] = value;
   }
-  const liquidationThresholdBps = safeInteger(keys.liquidationThresholdBps, 1n, 10000n);
-  const callFloorBps = texts[keys.callFloorBps] === undefined || texts[keys.callFloorBps] === ""
-    ? liquidationThresholdBps
-    : safeInteger(keys.callFloorBps, 1n, BigInt(liquidationThresholdBps));
+  const liquidationThresholdBps = safeInteger(
+    keys.liquidationThresholdBps,
+    1n,
+    10000n,
+  );
+  const callFloorBps =
+    texts[keys.callFloorBps] === undefined || texts[keys.callFloorBps] === ""
+      ? liquidationThresholdBps
+      : safeInteger(keys.callFloorBps, 1n, BigInt(liquidationThresholdBps));
   return {
     rateBps: safeInteger(keys.rateBps, 0n),
     haircutBps: safeInteger(keys.haircutBps, 0n, 10000n),
@@ -115,7 +162,10 @@ export function parseRecords(texts: Record<string, string>, nativeAddress: Hex, 
     maxTermDays: safeInteger(keys.maxTermDays, 1n),
     repaymentPreference: required(keys.repaymentPreference, 200),
     hederaAccountId: decodeHederaAccount(nativeAddress),
-    lendingContract: nonzeroAddress(contractAddress, "Hedera testnet lending contract address record (coin type 2147483944)"),
+    lendingContract: nonzeroAddress(
+      contractAddress,
+      "Hedera testnet lending contract address record (coin type 2147483944)",
+    ),
     notice: required(keys.notice, 2000),
     agentContext: required(keys.agentContext, 1000),
     agentEndpoints,
@@ -131,6 +181,10 @@ export function textRecords(records: LenderRecords): Record<string, string> {
     const value = records.agentEndpoints?.[protocol];
     if (value !== undefined) texts[`agent-endpoint[${protocol}]`] = value;
   }
-  parseRecords(texts, encodeHederaAccount(records.hederaAccountId), records.lendingContract);
+  parseRecords(
+    texts,
+    encodeHederaAccount(records.hederaAccountId),
+    records.lendingContract,
+  );
   return texts;
 }

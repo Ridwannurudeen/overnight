@@ -3,6 +3,8 @@ import { namehash } from "viem/ens";
 import { factoryAbi, registryAbi } from "./abis.js";
 import { deployment, factoryDeploymentBlock } from "./deployment.js";
 import { addressQuery, locate, profileAbi, reader, resolveCalls, verifyDeployment, type Reader } from "./chain.js";
+import { readConsent } from "./consent-chain.js";
+import { createAccountChainReader, type AccountChainReader } from "./consent.js";
 import { endpointProtocols, hederaAccountCoinType, hederaTestnetCoinType, keys, normalizedName, nonzeroAddress, parseRecords, type LenderTerms } from "./records.js";
 
 export type { LenderRecords, LenderTerms } from "./records.js";
@@ -27,14 +29,15 @@ function discoveryErrorKind(error: unknown) {
   return "snapshot";
 }
 
-export async function discoverLenders(parentInput: string, options: { rpcUrl?: string } = {}): Promise<DiscoveryResult> {
+export async function discoverLenders(parentInput: string, options: { rpcUrl?: string; accountChain?: AccountChainReader } = {}): Promise<DiscoveryResult> {
+  const accountChain = options.accountChain ?? createAccountChainReader();
   const parent = normalizedName(parentInput);
   const client = reader(options.rpcUrl);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const head = await client.getBlock({ blockTag: "latest" });
       if (typeof head.number !== "bigint" || head.number < 0n || !/^0x[\da-f]{64}$/i.test(head.hash ?? "")) continue;
-      const scan = await discoverAtBlock(client, parent, head.number).then(
+      const scan = await discoverAtBlock(client, parent, head.number, accountChain).then(
         result => ({ result }),
         (error: unknown) => {
           if (discoveryErrorKind(error) !== "snapshot") throw error;
@@ -52,7 +55,7 @@ export async function discoverLenders(parentInput: string, options: { rpcUrl?: s
   throw new Error("Discovery snapshot changed in three consecutive attempts");
 }
 
-export async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint): Promise<DiscoveryResult> {
+export async function discoverAtBlock(client: Reader, parent: string, blockNumber: bigint, accountChain?: AccountChainReader): Promise<DiscoveryResult> {
   await verifyDeployment(client, blockNumber);
   const entry = await locate(client, parent, blockNumber);
   const registry = nonzeroAddress(await client.readContract({ address: entry.registry, abi: registryAbi, functionName: "getSubregistry", args: [entry.label], blockNumber }), "parent subregistry");
@@ -98,7 +101,9 @@ export async function discoverAtBlock(client: Reader, parent: string, blockNumbe
         try { return [key, decoder.decode(hexToBytes(bytes))]; }
         catch { throw new Error(`Invalid UTF-8 in text record: ${key}`); }
       }));
-      result.lenders.push({ name, account, resolver, ...parseRecords(texts, nativeAddress, contractAddress) });
+      const records = parseRecords(texts, nativeAddress, contractAddress);
+      const consent = accountChain ? await readConsent(client, name, account, blockNumber, accountChain) : { status: "missing" as const };
+      result.lenders.push({ name, account, resolver, ...records, consent: consent.status, ...(consent.status === "invalid" ? { consentReason: consent.reason } : {}) });
     } catch (error) {
       if (discoveryErrorKind(error) !== "snapshot") throw error;
       result.rejected.push({ name, reason: error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error) });
