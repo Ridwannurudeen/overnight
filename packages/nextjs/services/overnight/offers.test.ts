@@ -268,6 +268,21 @@ test("a lender whose consent was not observed is rejected and never becomes an o
   assert.deepEqual(loaded.rejected, [{ name: terms.name, reason: "The lender's consent was not observed." }]);
 });
 
+test("a historical load keeps a lender whose consent was never observed and adds no consent verdict", async () => {
+  const loaded = await loadOffers(
+    sources({ lenders: [{ ...terms, consent: undefined }], rejected: [] }),
+    "lenders.eth",
+    market,
+    2,
+    1_000n,
+    true,
+  );
+  assert.deepEqual(loaded.rejected, []);
+  assert.deepEqual(loaded.offers.map(offer => offer.name), [terms.name]);
+  assert.equal("consent" in loaded.offers[0], false);
+  assert.equal(decidePolicy(input(loaded.offers)).action.type, "borrow");
+});
+
 test("one lender whose account chain could not be read is rejected with the reason and the others still load", async () => {
   const unreadable = {
     ...terms,

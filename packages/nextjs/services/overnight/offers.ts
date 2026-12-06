@@ -63,6 +63,7 @@ export async function loadOffers(
   market: Address,
   cashDecimals: number,
   now: bigint,
+  historical = false,
 ): Promise<LoadedOffers> {
   if (!Number.isInteger(cashDecimals) || cashDecimals < 2 || cashDecimals > 8)
     throw new Error("Cash decimals must be an integer from 2 to 8.");
@@ -93,7 +94,7 @@ export async function loadOffers(
         continue;
       }
     }
-    if (!lender.consent) {
+    if (!lender.consent && !historical) {
       loaded.rejected.push({ name: lender.name, reason: lender.consentReason ?? "The lender's consent was not observed." });
       continue;
     }
@@ -119,7 +120,9 @@ export async function loadOffers(
       },
       chain,
       assessment: await sources.notices.assess(lender.notice, now),
-      consent: { status: lender.consent, ...(lender.consentReason ? { reason: lender.consentReason } : {}) },
+      ...(lender.consent
+        ? { consent: { status: lender.consent, ...(lender.consentReason ? { reason: lender.consentReason } : {}) } }
+        : {}),
     });
   }
   return loaded;

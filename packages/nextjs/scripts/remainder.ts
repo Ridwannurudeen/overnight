@@ -140,6 +140,7 @@ export async function verifyMarketOffers(
     market,
     DEMO.cashDecimals,
     timestamp,
+    true,
   );
   for (const [i, role] of lenders.entries()) {
     const offer = loaded.offers.find(o => o.name === members[i].name);

@@ -79,7 +79,6 @@ test("the observed offers use actual fixed-height market terms and the ordinary 
     agentContext: "Treasury bills",
     hederaAccountId: "0.0." + String(85 + i),
     lendingContract: market,
-    consent: "valid" as const,
     notice: "Current terms.",
   }));
   let gamma = 600n;
