@@ -24,7 +24,7 @@ export const SwitchTheme = ({ className = "" }: { className?: string }) => {
       onClick={() => setTheme(isDarkMode ? "light" : "dark")}
       aria-label={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
       title={isDarkMode ? "Switch to light theme" : "Switch to dark theme"}
-      className={`${box} border border-ov-line bg-ov-s1 text-ov-t2 transition-colors duration-150 hover:border-ov-line-strong hover:bg-ov-s3 hover:text-ov-t1`}
+      className={`${box} border border-ov-line-input bg-ov-s1 text-ov-t2 transition-colors duration-150 hover:border-ov-t3 hover:bg-ov-s3 hover:text-ov-t1`}
     >
       <SunIcon
         aria-hidden="true"
