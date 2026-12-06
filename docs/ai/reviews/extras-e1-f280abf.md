@@ -57,3 +57,24 @@ Merge and live publication remain on hold for three findings:
 
 The follow-up was read-only with no tests, fork, network requests or live calls.
 It is not approval of a later branch state.
+
+## Ready-branch review at bd96bf4
+
+Independent committed-source review remains HOLD. The CLI and Web wiring now
+exist. An actually old serialized offer retains its absent consent field and
+can replay unchanged. However, historical Task9 reconstruction uses discovery
+without an account-chain reader, manufactures missing, and now rejects the
+original Alpha/Beta expectations. Prospective publication cannot alter those
+old blocks. Fresh policy also accepts an absent field. Preserve old bytes in
+an explicitly historical path, and require an observed status for new decisions.
+Root owns the saved-view/replay integration after Task10.
+
+The interrupted first-relay and unbound-observation/odd-hex findings above are
+unchanged at this pin. The publisher must recheck expiry, listing and account
+code before first relay of an unknown saved hash; known hashes reconcile only.
+Publication coverage still lacks successful relay, interrupted replay and
+canonical receipt-block mismatch cases. The engineering lane retains those
+publisher/verifier fixes. No E1 live write or merge is approved by this review.
+
+The reviewer ran no tests or live calls. The root process must independently
+run the final branch and integration gates when the corrected branch is ready.

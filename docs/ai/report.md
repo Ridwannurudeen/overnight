@@ -2104,3 +2104,33 @@ is clean and idle, with no implementation or private journal copied into it.
 The receipt fix changed no reserved E1 file. The owner now requires a new
 explicit yes before push or submission; earlier publication authorization is
 not treated as that yes.
+
+## Task10 directory RPC diagnostics and paced invocation
+
+The following normal invocation, retained as task10-live-run-7.log and its
+error log, stopped before the trap evidence callback during directory
+prerequisite verification. Its cause chain included HttpRequestError status400.
+The owner received the failure and both log paths immediately.
+
+A protected-copy, send-disabled directory diagnostic captured HTTP429 and
+JSON-RPC code-32005 with rate-limit exceeded from the public Sepolia provider.
+These occurred on multiple ordinary eth_call requests. The original400 was
+not reproduced and is not attributed to the same cause without evidence.
+The full verifier nevertheless passed, confirming Alpha, Beta and Gamma,
+their original/current membership and permission checks. All six original
+journal hashes remained unchanged, with EVM/native/child sends disabled.
+
+No private Sepolia provider was configured. The next normal invocation uses
+a reviewed local preload that spaces parent-process requests to that public
+Sepolia host by500ms. It forwards each request exactly once, preserving its
+arguments, response and error. Other hosts bypass the queue. It introduces no
+send retry and changes no application source, guard, ID or proof requirement.
+Queued time still counts against the original request deadline, and the ENS
+child publisher does not inherit this preload.
+
+Root's synthetic test verified exact request/response identity, rejection
+propagation, continued queue progress, other-host bypass and one fetch per
+call. A negative-go launch refused before loading the application. Independent
+review approved preload SHA08525d44eb9b2c0e2735f36d5a8358dc8ca38b38dacc23a4bdc918139aa75d91.
+The current invocation is retained separately as task10-live-run-8.log and its
+error log. It remains the same reserved6e44 UUID and is not a completed proof.
