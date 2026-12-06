@@ -278,6 +278,7 @@ export function DecisionLogSection({
   );
   const filtered = actor === "all" ? s.records : s.records.filter(r => r.actor === actor);
   const runs = groupRuns(filtered);
+  const quietShown = filtered.filter(r => quiet.has(r.sequence)).length;
   const toggle = (key: string) =>
     setOpen(prev => {
       const next = new Set(prev);
@@ -359,19 +360,21 @@ export function DecisionLogSection({
                   </button>
                 ))}
             </div>
-            <button
-              type="button"
-              aria-pressed={showQuiet}
-              onClick={() => setShowQuiet(!showQuiet)}
-              className={pill(showQuiet)}
-            >
-              {showQuiet ? (
-                <EyeIcon aria-hidden="true" className="h-4 w-4" />
-              ) : (
-                <EyeSlashIcon aria-hidden="true" className="h-4 w-4" />
-              )}
-              Show retries and cleanup <span className="tabular-nums text-ov-t3">({quiet.size})</span>
-            </button>
+            {quietShown > 0 && (
+              <button
+                type="button"
+                aria-pressed={showQuiet}
+                onClick={() => setShowQuiet(!showQuiet)}
+                className={pill(showQuiet)}
+              >
+                {showQuiet ? (
+                  <EyeIcon aria-hidden="true" className="h-4 w-4" />
+                ) : (
+                  <EyeSlashIcon aria-hidden="true" className="h-4 w-4" />
+                )}
+                Show retries and cleanup <span className="tabular-nums text-ov-t3">({quietShown})</span>
+              </button>
+            )}
           </div>
           {runs.length === 0 ? (
             <p className={`${card} mt-4 p-6 text-sm text-ov-t2`}>No records for this actor in the loaded window.</p>
