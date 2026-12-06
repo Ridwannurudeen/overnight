@@ -665,6 +665,12 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
     sent = f.names().slice(),
     audited = hcs.rows.length;
   audit.evidence = inspect;
+  const completedIntent = f.ctx.store.slice;
+  f.ctx.store.slice = undefined;
+  await assert.rejects(run(), /unattributed financial checkpoint/i);
+  assert.deepEqual(f.names(), sent);
+  assert.equal(hcs.rows.length, audited);
+  f.ctx.store.slice = completedIntent;
   const completedOnly = () => executeSlice(f.ctx, { completedOnly: true, deps, network });
   const originalFlush = audit.flush;
   audit.flush = async () => assert.fail("Completed-only admission drained HCS or resumed a financial run.");
