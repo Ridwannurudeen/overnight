@@ -466,7 +466,7 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 - [ ] Stop before borrowing if alpha's assessment does not return exactly the written time and threshold 8000.
 - [ ] Order: calm twin on preview → calibrated alpha notice → bot opens → agent opens → both pay payroll → alpha calls → show the actual cure gap → liquidation → confirm the agent remains safe. No hand-built request. Log the requested floor and lender acceptance/refusal reason.
 - [ ] Run it twice from a clean state. Put links for each step, and the HCS topic link, in the report.
-- [ ] Commit. **Complete this core live demonstration before Task 12, preserving the Sunday 12:00 deployed-demo milestone and all verification.**
+- [ ] Commit. Owner's recovery priority overrides the original order: because Task 10 missed 09:00 Sunday, finish Task 12 hosting and its runbook first, preserving the 12:00 deployed-demo milestone. Continue Task 10 recovery and proof without cutting verification.
 
 ## Task 11: Guardian, refinance and early repayment
 
@@ -478,9 +478,9 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 ## Task 12 (C1): Deploy the demo and document hosting
 
 **File:** `docs/deploy.md`. The app keeps state in files and memory, so it runs as one long-lived Node process (a VPS), not serverless.
-- Target hostname: `overnight.gudman.xyz`, selected by the owner. DNS, TLS and deployment remain unverified. Deployment is authorized; ask early for DNS changes or manual authentication that cannot be performed.
-- [ ] Cover: Node 24; `yarn install --immutable --mode=skip-build`; `npm --prefix packages/ens ci --include=dev`; `yarn next:build`; coherent private journal transfer and an owner-installed web environment; process manager; HTTPS reverse proxy that sets the client address used by the rate limit; health check; rollback. Public reads use committed ABIs. A server that owns the signing CLI also needs the two verified Solidity 0.8.35 deployment artifacts. Never run Yarn lifecycle builds that copy a real Foundry environment file.
-- [ ] Test the production build locally. Deploy only Overnight on the owner’s VPS after green prerequisites. Verify HTTPS, health, desktop and phone layouts and rollback. Do not change other services. Have the deployed demo and `docs/demo-script.md` ready by Sunday 12:00 WAT.
+- Target hostname: `overnight.gudman.xyz`, selected by the owner. DNS and TLS are verified and production release 383c11e is serving HTTPS. Keep the sole signing CLI local; the server receives only validated public projections and the owner-installed model key.
+- [x] Cover: Node 24; `yarn install --immutable --mode=skip-build`; `npm --prefix packages/ens ci --include=dev --ignore-scripts`; `yarn next:build`; coherent keyless public state projection and an owner-installed web environment; systemd; HTTPS reverse proxy with overwritten client-address headers; health check; rollback. Public reads use committed ABIs. Never transfer signing journals or keys. The local CLI retains the two verified Solidity 0.8.35 deployment artifacts. Never run Yarn lifecycle builds that copy a real Foundry environment file.
+- [x] Local production build and all341 serialized web tests passed. Linux native build, HTTPS, real ENS/Hedera/HCS reads, model preview and cache quota, disabled operator routes, desktop and375px phone checks passed. Service restart and initial HTTP-only fallback are verified; no previous application release exists for a prior-release rollback rehearsal. `docs/deploy.md` and `docs/demo-script.md` are ready before noon. The script labels unfinished Task10/11 live outcomes explicitly; a fresh verified trap is still required for those claims. Other services were not changed.
 
 ## ENS work: mandatory E0 and conditional extras
 - E0 [ENS] (0.5 h, not droppable): `editRoles = (0x1000011n << 128n) | 0x1000011n` (SET_ADDRESS 1<<0, SET_TEXT 1<<4, SET_DATA 1<<24 and their admin bits, at the pinned commit 07e55a0). On contracts-v2 main SET_DATA is 1<<36, so a fork test against the deployed Sepolia resolver decides: the lender can `setText`, `setAddress`, `setData` and can grant a second key `notice` only. Add `setData(bytes name,string key,bytes value)` to `resolverAbi`. Add `function data(bytes32 node,string key) view returns (bytes)` to `profileAbi` and read it through `resolve`. `grantSetterRoles` is already there.
@@ -527,7 +527,7 @@ Complete on testnets. Implementation bf6695a has independent cold approval. Root
 
 ## Delivery milestones (WAT)
 
-There is no Sunday 03:00 feature stop and no 11:00 freeze. After the remaining Task 8/9 prerequisites, order stays **Task 10 → Task 12 → Task 11 → eligible extras → Task 13 → Task 13b → Task 14**. Prepare the recording script and access checks early without changing that build order.
+There is no Sunday 03:00 feature stop and no 11:00 freeze. The owner's recovery override prioritizes **Task 12 hosting and runbook now because Task 10 missed 09:00**, then the unfinished Task 10 proof, Task 11, eligible extras, Task 13, Task 13b and Task 14. Prepare the recording script and access checks by noon.
 
 | By | Required outcome |
 |---|---|

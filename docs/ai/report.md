@@ -1832,6 +1832,91 @@ Two original unsigned cleanup intent amounts are not uniquely recoverable:
 canonical debt bounds for the first attempt were951791 to951919 cents and for
 the retry952047 to952943. Root will not guess their historical action bindings.
 The owner chose fresh recovery IDs while retaining every confirmed receipt and
-marking the original intent details unknown. Signing remains stopped until
-state reconciliation, tests and independent review finish. Other journals
-have not been replaced or rolled back.
+marking the original intent details unknown. Other journals have not been
+replaced or rolled back.
+
+### Restored state reconciliation completed
+
+Root rebuilt a candidate only from authenticated evidence: all22 financial
+calls and canonical receipts, both original accepted lender decisions,
+completed openings, payroll receipts and markers, and actual agent3/bot2
+loan pointers. All six private keys still derive the original public addresses.
+Every role's nonce since the Task9 checkpoint was covered by the known
+transactions, with no pending nonce gap. Physical HCS inventory and strict
+readback matched. Both unrecoverable unsigned intent bindings remain unknown;
+the owner's selected fresh recovery ID is reserved separately.
+
+The candidate-only helper passed without touching original files. The
+independently reviewed promotion script then held the original gate writer
+lease, verified backup/source/candidate and companion fingerprints, canonical
+head, all seven latest/pending nonce counts, exact loan/hold/cash/debt/allowance
+agreement and HCS readback. It installed the exact candidate bytes through the
+protected atomic writer and reloaded the schema successfully. The backup is
+intact. Run, trap, audit and notice journals were unchanged by reconstruction.
+
+Promotion helper SHA256:
+bb61f114fbf3350396a22d8265db6d05f33f916fdcdd78c12f14b2a03efba91a.
+Candidate builder SHA256:
+3bb91a804df7d9f0cf339ae49895aa4feea9c23c815222e809831f518cb2be27.
+This confirms agreement, not repayment of loans2/3 or a completed full trap.
+
+The conditional signing pause's reconciliation requirement is satisfied.
+A separate fresh-ID agent-only recovery wrapper passed read-only checks and
+cold review at SHA256
+5054b9a35b05b1fd0dd18b406b73fcd07eeea247ccb15ec2af8b6e3bf8f3c441.
+It reserves debt952943 and the canonical cash baseline, verifies contiguous
+recovery nonce coverage, restricts agent calls to the bounded approval and
+repay(3), journals exact native gas deficits in the original run, and requires
+the canonical repayment event and cash movements. The first live invocation
+has started under the existing owner's testnet authorization. No success is
+claimed until its receipt proof completes.
+
+## Task12 production hosting
+
+The public release383c11e is serving [Overnight](https://overnight.gudman.xyz/).
+The exact public source archive was scanned before authenticated transfer.
+Two exact public false-positive fingerprints were reviewed: the official
+payment-token address and a non-secret assignment in the vendored Yarn binary.
+Yarn matched the official payload after line-ending normalization. This is
+a release scan; the separate whole-history publication gate remains pending.
+
+Linux Node24.21.0 installed the immutable Yarn dependencies with lifecycle
+builds skipped and the ENS lockfile with scripts disabled. Native sharp0.35.5
+and libvips8.18.7 loaded and passed an exact PNG pixel round trip. Next15.5.29
+production compile, typecheck, lint, eight static pages and traces passed.
+The source's full341 serialized web tests had already passed locally.
+
+Only Overnight was deployed: root-owned release under /opt/overnight,
+dedicated overnight account, one loopback3076 systemd process, and its own
+nginx vhost. The public service has no signing keys or admin token, forces
+GO=no, and unsets operator signing settings. The owner-installed model key
+was used without displaying its file. Five coherent public projections
+were validated against original openings and HCS and installed as regular
+owner-only files; full signing and registration journals remain local.
+
+DNS and HTTP challenge retrieval passed. Certbot certonly --webroot used
+the existing account, with no new terms accepted and no nginx installer.
+The certificate expires6March2027. Nginx syntax passed and only this vhost
+was changed. The initial unit and HTTP-only vhost backups are retained.
+Service stop/start and restart persistence were verified; there is no earlier
+application release, so a previous-release rollback is not claimed.
+
+Root verified HTTPS200, state200 with no issues, all three ENS names,
+agentloan3/botloan2, Gamma haircut rejection and real HCS history on
+topic0.0.11754099. Both loans were honestly shown as matured/open.
+The default Sepolia RPC returned ResourceNotFoundRpcError(-32001) during
+preview checks. The same read diagnostic passed against ethPandaOps; the
+unit now explicitly uses that public Sepolia endpoint.
+
+A real announcement preview returned200/assessed. Its daily quota survived
+restart; one new call raised the count from1to2, and an identical cached
+preview returned200 with the count still2. Same-origin operator POST without
+an administrator token returned503; cross-origin POST returned403. Desktop
+and375-pixel phone checks passed without horizontal overflow. Root captured
+both live screenshots. The hosting runbook and honest recording script are
+in docs/deploy.md and docs/demo-script.md. Claude retains video/presentation
+and submission prefill. Direct official-event-page retrieval failed in this
+pass; fresh requirements verification remains required before final submission.
+Independent cold review approved the final runbook, corrected recording script
+and build-plan closure and independently rechecked HTTPS, state and links:
+[brief](prompts/task12-hosting.md), [review](reviews/task12-hosting-review.md).
