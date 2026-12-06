@@ -26,22 +26,32 @@ jobs:
         uses: actions/setup-node@v3
         with:
           node-version-file: .nvmrc
-          cache: yarn
 
-      - name: Install dependencies
-        run: yarn install --immutable
+      - name: Install workspace dependencies without lifecycle builds
+        run: node .yarn/releases/yarn-3.2.3.cjs install --immutable --mode=skip-build
 
-      - name: Run Hardhat node and deploy contracts
-        run: |
-          yarn hardhat:chain &
-          timeout 60s bash -c 'until curl -s -X POST http://127.0.0.1:8545 -H "Content-Type: application/json" --data "{\"jsonrpc\":\"2.0\",\"method\":\"web3_clientVersion\",\"params\":[],\"id\":1}" >/dev/null; do sleep 2; done'
-          yarn hardhat:deploy --network localhost
+      - name: Install ENS dependencies without scripts
+        run: npm --prefix packages/ens ci --include=dev --ignore-scripts
 
-      - name: Run nextjs lint
-        run: yarn next:lint --max-warnings=0
+      - name: Check web types
+        run: node .yarn/releases/yarn-3.2.3.cjs next:check-types
 
-      - name: Check typings on nextjs
-        run: yarn next:check-types
+      - name: Check ENS types
+        run: npm --prefix packages/ens run check
 
-      - name: Run hardhat lint
-        run: yarn hardhat:lint --max-warnings=0
+      - name: Run strict web lint
+        run: node .yarn/releases/yarn-3.2.3.cjs next:lint --max-warnings=0
+
+      - name: Run serial web tests
+        working-directory: packages/nextjs
+        run: node --import tsx --test --test-concurrency=1 "services/overnight/**/*.test.ts"
+
+      - name: Run ENS tests without the Sepolia fork
+        working-directory: packages/ens
+        run: node --import tsx --test test/directory.test.ts test/discovery.test.ts test/funding.test.ts test/notice.test.ts test/private-file.test.ts test/records.test.ts
+
+      # Separate local gates: Foundry contract tests and ENS test:fork.
+      # The ENS fork gate needs Anvil and a reachable Sepolia RPC.
+      # These gates are not exercised by this workflow.
+      - name: Build production site
+        run: node .yarn/releases/yarn-3.2.3.cjs next:build
