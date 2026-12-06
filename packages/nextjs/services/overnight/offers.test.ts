@@ -268,6 +268,24 @@ test("a lender whose consent was not observed is rejected and never becomes an o
   assert.deepEqual(loaded.rejected, [{ name: terms.name, reason: "The lender's consent was not observed." }]);
 });
 
+test("one lender whose account chain could not be read is rejected with the reason and the others still load", async () => {
+  const unreadable = {
+    ...terms,
+    name: "beta.lenders.eth",
+    consent: undefined,
+    consentReason: "The Hedera testnet account chain could not be read",
+  };
+  const loaded = await loadOffers(
+    sources({ lenders: [terms, unreadable], rejected: [] }),
+    "lenders.eth",
+    market,
+    2,
+    1_000n,
+  );
+  assert.deepEqual(loaded.offers.map(offer => offer.name), [terms.name]);
+  assert.deepEqual(loaded.rejected, [{ name: unreadable.name, reason: unreadable.consentReason }]);
+});
+
 test("a discovery scan uses one SDK request per uncached lender notice and shares the result on reread", async () => {
   const input = sources({
     lenders: [terms, { ...terms, name: "beta.lenders.eth", account: other, notice: "Another bulletin." }],

@@ -103,7 +103,7 @@ export async function discoverAtBlock(client: Reader, parent: string, blockNumbe
       }));
       const records = parseRecords(texts, nativeAddress, contractAddress);
       const consent = accountChain ? await readConsent(client, name, account, blockNumber, accountChain, blockTimestamp) : undefined;
-      result.lenders.push({ name, account, resolver, ...records, ...(consent ? { consent: consent.status } : {}), ...(consent?.status === "invalid" ? { consentReason: consent.reason } : {}) });
+      result.lenders.push({ name, account, resolver, ...records, ...(consent && consent.status !== "unobserved" ? { consent: consent.status } : {}), ...(consent?.status === "invalid" || consent?.status === "unobserved" ? { consentReason: consent.reason } : {}) });
     } catch (error) {
       if (discoveryErrorKind(error) !== "snapshot") throw error;
       result.rejected.push({ name, reason: error instanceof BaseError ? error.shortMessage : error instanceof Error ? error.message : String(error) });

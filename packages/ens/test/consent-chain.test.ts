@@ -87,7 +87,7 @@ test("another name's proof copied onto this name reads as invalid", async () => 
   );
 });
 
-test("an unreachable account chain aborts the read", async () => {
+test("an unreachable account chain gives an unobserved verdict, never a valid one", async () => {
   const down: AccountChainReader = {
     pin: async () => 100n, getCode: async () => {
       throw new Error("hashio unavailable");
@@ -98,8 +98,8 @@ test("an unreachable account chain aborts the read", async () => {
     encodeAccountList([lender.address]),
     await sign(name),
   );
-  await assert.rejects(
-    readConsent(client, name, lender.address, 5n, down),
-    /hashio unavailable/,
-  );
+  assert.deepEqual(await readConsent(client, name, lender.address, 5n, down), {
+    status: "unobserved",
+    reason: "The Hedera testnet account chain could not be read",
+  });
 });

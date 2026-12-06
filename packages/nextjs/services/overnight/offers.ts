@@ -94,7 +94,7 @@ export async function loadOffers(
       }
     }
     if (!lender.consent) {
-      loaded.rejected.push({ name: lender.name, reason: "The lender's consent was not observed." });
+      loaded.rejected.push({ name: lender.name, reason: lender.consentReason ?? "The lender's consent was not observed." });
       continue;
     }
     let chain: LenderOffer["chain"];

@@ -36,7 +36,9 @@ import {
 import { normalizedName, nonzeroAddress } from "./records.js";
 import { relaySaved, verifyCall } from "./registration.js";
 
-export type ConsentStatus = ConsentVerdict["status"];
+export type ConsentRead =
+  | ConsentVerdict
+  | { status: "unobserved"; reason: string };
 
 async function readConsentRecords(
   client: Reader,
@@ -72,7 +74,7 @@ export async function readConsent(
   blockNumber: bigint,
   chain: AccountChainReader,
   timestamp?: bigint,
-): Promise<ConsentVerdict> {
+): Promise<ConsentRead> {
   const { listing, proof } = await readConsentRecords(
     client,
     name,
@@ -80,15 +82,22 @@ export async function readConsent(
     blockNumber,
   );
   const now = timestamp ?? (await client.getBlock({ blockNumber })).timestamp;
-  return verifyConsent({
-    node: namehash(name),
-    account,
-    accountChainId: hederaTestnetChainId,
-    listing,
-    proof,
-    now,
-    chain,
-  });
+  try {
+    return await verifyConsent({
+      node: namehash(name),
+      account,
+      accountChainId: hederaTestnetChainId,
+      listing,
+      proof,
+      now,
+      chain,
+    });
+  } catch {
+    return {
+      status: "unobserved",
+      reason: "The Hedera testnet account chain could not be read",
+    };
+  }
 }
 
 export type ConsentIntent = {
