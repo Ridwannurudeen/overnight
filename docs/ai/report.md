@@ -1578,3 +1578,53 @@ public availability probes passed, the unchanged read-only checker passed in
 full: six accounts, 22 setup receipts, three native payments and eight original
 ENS receipts. No funded command was rerun for that read-only check. Alpha/Gamma
 name creation and isolation proof remain the next step.
+
+## Task 9 complete: Alpha/Gamma names, real discovery and scoped permissions
+
+The normal guarded remaining-directory command completed on bf6695a, with
+the verified original Task8b repayment and completed account/funding checkpoint.
+It reused the existing parent and Beta journal. No second parent registration
+or fee-token mint was needed. Four new Sepolia transactions succeeded.
+
+| Phase | Receipt | Block | Gas used |
+| --- | --- | --- | --- |
+| alpha-resolver | [success](https://sepolia.etherscan.io/tx/0xe452441c813826de79763a24fd18d3f0b909249bc4bb839fa4ca6a1827c9434e) | 12280490 | 3362529 |
+| alpha-register | [success](https://sepolia.etherscan.io/tx/0x8cbfb28c9342c4dba9bb3c8fffd34bfddfc342285536b5452df38ccafb34789b) | 12280493 | 271654 |
+| gamma-resolver | [success](https://sepolia.etherscan.io/tx/0x13a774f22a7467e811abbf49dbdfbeac3c32e8171b7a4fc9ac023afb2a2c7365) | 12280496 | 3251848 |
+| gamma-register | [success](https://sepolia.etherscan.io/tx/0xd2cb28232630d5cc193c9aff9a61048f4aaeac819a0aa12e90011b8c9f493897) | 12280498 | 271654 |
+
+Their measured gas charges total 285706324785 wei. The original eight ENS receipts
+remain historical prerequisites and are not counted as new transactions.
+
+| Name | Dedicated resolver |
+| --- | --- |
+| alpha.overnight.eth | 0x84E66198D60f2D017F7d85Fc451c03c34f6A020F |
+| beta.overnight.eth | 0x012e6828c06aEd9512BBE43B1FC0B908fB6d14eB |
+| gamma.overnight.eth | 0x0F9D4b1d3CE7b617EA6844d433118a813153E037 |
+
+Root independently verified original/current parent and child generations at
+Sepolia block 12280500, hash `0xcb80b64bcbc4166e6cc892faa50180b3cad1d31da57003102be2feeb6bcf761b`.
+Checks included canonical receipts, project sender, exact factory implementation
+and initialized lender grant/record bytes, predicted resolver, exact child
+registration calldata and original parent expiry. All three exact lender
+records, account IDs, market binding and zero child subregistry pointers match.
+Every Hedera setup hash remains identical to the already verified account proof.
+
+Alpha advertises 440bps and an 8000bps call floor; Beta 485bps and 9900bps.
+Gamma advertises 250bps, 200bps haircut and 9900bps threshold, while its real
+market terms are 600bps/9500bps. The normal shared offer loader rejects it as
+haircut-mismatch, and accepts Alpha/Beta verification. These market reasons
+are CLI evidence, supported by the separately verified public market terms.
+
+Root separately ran all six directed sibling notice-edit simulations at that
+same canonical head. Each lender can simulate its own write, has zero sibling
+notice rights, and the sibling write returns the exact
+EACUnauthorizedAccountRoles resource/role/caller denial. These are eth_call
+simulations, with no unauthorized public transaction or gas charge.
+
+The first root helper used case-sensitive comparison of hexadecimal calldata.
+The corrected byte comparison, independently reviewed, proved textEqual=false
+and bytesEqual=true for all three initializers; no calldata byte or application
+code changed. The full public verifier then passed three names, six canonical
+child receipts and six exact sibling denials. All Task9 source gates and the
+independent cold approval remain unchanged. Task9 is complete; Task10 follows.
