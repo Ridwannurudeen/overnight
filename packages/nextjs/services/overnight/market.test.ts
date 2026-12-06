@@ -561,6 +561,15 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
         evidence = e;
       },
     });
+  funds = 10_000n;
+  f.ctx.store.transactions["foreign/confirmed-operation"] = [{ hash: hash(98), state: "success" }];
+  await assert.rejects(run(), /unattributed|original slice intent/i);
+  assert.equal(state.read().scenario, null);
+  assert.deepEqual(Object.keys(state.read().jobs), []);
+  assert.deepEqual(hcs.rows, []);
+  assert.deepEqual(f.names(), []);
+  delete f.ctx.store.transactions["foreign/confirmed-operation"];
+  funds = 10_100n;
   f.ctx.store.transactions["lost-run/feed-anchor"] = [{ hash: hash(99), state: "success" }];
   await assert.rejects(run(), /original slice intent/i);
   assert.equal(f.names().length, 0);
@@ -729,6 +738,281 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
   await assert.rejects(run(), /canonical|checkpoint/i);
   assert(headChecks > 1);
   assert.deepEqual(f.names(), sent);
+});
+
+async function expiredSliceFixture() {
+  const { createScenarioState } = await import("./run-state");
+  const { createAudit } = await import("./audit");
+  const { fakeHcs } = await import("./fakeAudit");
+  const { createMarket } = await import("./market");
+  const { tick } = await import("./run");
+  const { executeSlice } = await import("./slice");
+  const { feedAbi } = await import("../repo/abi");
+  const { encodeFunctionData } = await import("viem");
+  const f = await fixture(),
+    state = createScenarioState(),
+    hcs = fakeHcs();
+  const audit = createAudit({ transport: hcs.port, initialTopic: "0.0.77", fetcher: hcs.fetcher });
+  const start = 1000n,
+    horizon = start + DEMO.inflowDays * DEMO.secondsPerDay;
+  const id = state.start("slice", start, false, true),
+    beta = f.address("beta"),
+    agent = f.address("agent");
+  const anchorHash = hash(901),
+    anchorBlock = 1001n;
+  const intent = {
+    id,
+    start: String(start),
+    maturity: String(start + DEMO.billDays * DEMO.secondsPerDay),
+    market: marketAddress,
+    feed,
+    cash,
+    bill,
+    borrower: agent,
+    lender: beta,
+    betaName: "beta.lenders.eth",
+    gas: {},
+    terminal: null,
+    anchor: { hash: anchorHash, block: String(anchorBlock), blockHash: hash(Number(anchorBlock)) },
+  };
+  f.ctx.store.slice = structuredClone(intent);
+  f.ctx.store.transactions[id + "/feed-anchor"] = [{ hash: anchorHash, state: "success" }];
+  const offer = {
+    ...f.offer,
+    name: intent.betaName,
+    resolvedLender: beta,
+    chain: { ...f.offer.chain!, lender: beta },
+    records: { ...f.offer.records!, lender: beta, rateBps: 485n, callFloorBps: 9900n },
+  };
+  let timestamp = start + 55n,
+    discoveries = 0,
+    orphan = false,
+    requests = 1n,
+    held = 0n;
+  const clock = (at: bigint) => {
+    timestamp = at;
+    f.clock(at);
+  };
+  clock(timestamp);
+  const head = async (block = timestamp) => ({ number: block, timestamp: block, hash: hash(Number(block)) });
+  f.ledger.block = head;
+  const read = f.ledger.read;
+  f.ledger.read = async (to, abi, key, args = [], block, signer) => {
+    if (key === "nextRequestId") return requests;
+    if (key === "maturityTimestamp")
+      return BigInt(block! <= horizon + 1n ? intent.maturity : (f.ctx.store.slice?.maturity ?? intent.maturity));
+    if (key === "discountRateBps") return DEMO.discountRateBps;
+    if (key === "pinnedUpdatedAt") return 0n;
+    if (key === "getHeldAmountForByPartition") return held;
+    if (key === "balanceOf" && to === bill) return DEMO.borrowerBills;
+    if (key === "latestRoundData") return [1n, 100_000_000_000n, block, block, 1n];
+    return read(to, abi, key, args, block, signer);
+  };
+  const network = {
+    head,
+    canonical: async (n: bigint, h: Hex) => !(orphan && n >= horizon) && hash(Number(n)) === h,
+    proof: async (h: Hex) => {
+      const old = h === anchorHash,
+        n = old ? anchorBlock : timestamp;
+      if (!old) assert.equal((await f.ledger.receipt(h)).status, "success");
+      return {
+        hash: h,
+        block: n,
+        blockHash: hash(Number(n)),
+        from: f.ctx.operator.account.address,
+        to: feed,
+        data: encodeFunctionData({
+          abi: feedAbi,
+          functionName: "setMaturityTimestamp",
+          args: [BigInt(old ? intent.maturity : f.ctx.store.slice!.maturity)],
+        }),
+        value: 0n,
+        status: "success" as const,
+      };
+    },
+    balance: async () => 10n ** 18n,
+    cost: async () => 2n,
+  };
+  const deps = {
+    state,
+    audit,
+    plan: (actor: Actor) => state.plan(actor),
+    offers: async () => {
+      if (++discoveries === 2) clock(timestamp + 29n);
+      if (f.ctx.store.slice?.id !== id && f.ctx.store.slice?.anchor) throw Error("Stopped after successor anchor");
+      return { offers: [offer], rejected: [], notices: { [offer.name]: "Steady." } };
+    },
+  };
+  const result = await tick("agent", { ...deps, market: createMarket(f.ctx) }, id + "/slice-open", {
+    type: "borrow",
+    lender: beta,
+    lenderName: offer.name,
+  });
+  assert.equal(result.decision.reason, "revalidation-changed");
+  clock(horizon + 1n);
+  return {
+    f,
+    state,
+    hcs,
+    audit,
+    network,
+    id,
+    horizon,
+    clock,
+    intent,
+    close: (target = id) =>
+      executeSlice(f.ctx, {
+        abandonId: target,
+        network,
+        deps: {
+          ...deps,
+          offers: async () => assert.fail("Closure used the signing directory with its paid notice assessor."),
+        },
+        readonlyOffers: async () => ({
+          offers: [offer],
+          rejected: [],
+          notices: { [offer.name]: "An uncached changed bulletin." },
+        }),
+      }),
+    run: () => executeSlice(f.ctx, { deps, network }),
+    orphan: (v: boolean) => {
+      orphan = v;
+    },
+    requests: (n: bigint) => {
+      requests = n;
+    },
+    held: (n: bigint) => {
+      held = n;
+    },
+  };
+}
+
+test("expired unopened slice closure requires pristine canonical funds, original no-send jobs and acknowledged HCS", async () => {
+  const x = await expiredSliceFixture(),
+    store = x.f.ctx.store,
+    journal = x.state.read();
+  x.clock(x.horizon - 1n);
+  await assert.rejects(x.close(), /expired|future inflow/i);
+  x.clock(x.horizon + 1n);
+  await assert.rejects(x.close(randomUUID()), /original|match|unknown/i);
+  x.requests(2n);
+  await assert.rejects(x.close());
+  x.requests(1n);
+  x.held(1n);
+  await assert.rejects(x.close());
+  x.held(0n);
+  x.orphan(true);
+  await assert.rejects(x.close());
+  x.orphan(false);
+  store.transactions[x.id + "/unknown"] = [{ hash: hash(902), state: "signed" }];
+  await assert.rejects(x.close());
+  delete store.transactions[x.id + "/unknown"];
+  x.state.update(s => {
+    s.active = x.id + "/slice-open";
+  });
+  await assert.rejects(x.close());
+  x.state.update(s => {
+    s.active = null;
+    s.jobs[x.id + "/slice-open"].outcome!.reverted.push(hash(903));
+  });
+  await assert.rejects(x.close());
+  x.state.update(s => {
+    s.jobs = journal.jobs;
+  });
+  const inspect = x.audit.evidence;
+  x.audit.evidence = id => inspect(id).filter(e => !e.phase.endsWith("/outcome/0"));
+  await assert.rejects(x.close());
+  x.audit.evidence = inspect;
+  assert.equal(x.hcs.rows.length, 2);
+  assert.equal(x.state.read().scenario!.done, false);
+  assert.deepEqual(store.slice, x.intent);
+  assert.deepEqual(x.f.names(), []);
+});
+
+test("expired unopened slice survives HCS and journal crash barriers and preserves exactly one successor clock and anchor", async () => {
+  const x = await expiredSliceFixture(),
+    store = x.f.ctx.store,
+    oldRun = x.state.read();
+  const firstPersist = x.f.ctx.persist;
+  x.f.ctx.persist = () => {
+    throw Error("closure intent interrupted");
+  };
+  await assert.rejects(x.close(), /closure intent interrupted/);
+  assert.equal(store.abandonedSlices, undefined);
+  assert.equal(x.hcs.rows.length, 2);
+  x.f.ctx.persist = firstPersist;
+  x.hcs.lose();
+  await assert.rejects(x.close());
+  assert.equal(x.hcs.rows.length, 3);
+  assert.equal(x.state.read().scenario!.done, false);
+  await assert.rejects(x.run());
+  const oldNewId = x.hcs.port.newId;
+  x.hcs.port.newId = () => assert.fail("Closure allocated a second native HCS ID");
+  const persist = x.f.ctx.persist,
+    update = x.state.update;
+  let interruptArchive = true,
+    interruptDone = true;
+  x.f.ctx.persist = s => {
+    if (interruptArchive && !s.slice) {
+      interruptArchive = false;
+      throw Error("archive interrupted");
+    }
+    return persist?.(s);
+  };
+  await assert.rejects(x.close(), /archive interrupted/);
+  x.state.update = fn =>
+    update(d => {
+      fn(d);
+      if (interruptDone && d.scenario?.done) {
+        interruptDone = false;
+        throw Error("disposition interrupted");
+      }
+    });
+  await assert.rejects(x.close(), /disposition interrupted/);
+  await assert.rejects(x.run());
+  assert.equal(x.state.read().scenario!.done, false);
+  const closed = await x.close();
+  assert.equal(closed.status, "abandoned-unopened");
+  assert.equal(closed.runId, x.id);
+  assert(!("terminal" in closed));
+  assert.equal(closed.financial.length, 1);
+  assert.deepEqual(
+    closed.hcs.map(row => row.sequence),
+    [1, 2, 3],
+  );
+  assert(closed.hcs.every(row => row.messageLink && row.status === "success"));
+  assert.equal(x.state.read().scenario!.disposition, "abandoned-unopened");
+  assert.deepEqual(x.state.read().jobs, oldRun.jobs);
+  assert.deepEqual(x.f.ctx.store.abandonedSlices?.[x.id].slice, x.intent);
+  assert.deepEqual(await x.close(), closed);
+  assert.deepEqual(x.f.names(), []);
+  x.hcs.port.newId = oldNewId;
+  let interruptNew = true;
+  x.f.ctx.persist = s => {
+    if (interruptNew && s.slice?.id && s.slice.id !== x.id) {
+      interruptNew = false;
+      throw Error("new intent interrupted");
+    }
+    return persist?.(s);
+  };
+  await assert.rejects(x.run(), /new intent interrupted/);
+  const successor = x.state.read().scenario!;
+  assert.notEqual(successor.id, x.id);
+  assert.equal(successor.predecessor, x.id);
+  x.clock(x.horizon + 101n);
+  await assert.rejects(x.run(), /Stopped after successor anchor/);
+  await assert.rejects(x.run(), /Stopped after successor anchor/);
+  assert.equal(store.slice!.id, successor.id);
+  assert.equal(store.slice!.start, successor.start);
+  assert.deepEqual(x.state.read().abandonedScenarios?.[x.id], {
+    ...oldRun.scenario,
+    done: true,
+    disposition: "abandoned-unopened",
+  });
+  assert.equal(BigInt(store.slice!.maturity), BigInt(successor.start) + DEMO.billDays * DEMO.secondsPerDay);
+  assert.deepEqual(x.f.names(), ["setMaturityTimestamp"]);
+  assert.deepEqual(await x.close(), closed);
+  assert.equal(x.hcs.rows.length, 3);
 });
 
 test("borrow sends hold, request, bounded approval, fill in order and observes one chain block", async () => {

@@ -175,6 +175,8 @@ const scenario = z.strictObject({
   start: textInt,
   done: z.boolean(),
   actors: z.strictObject({ agent: actorPlan, bot: actorPlan }),
+  disposition: z.literal("abandoned-unopened").optional(),
+  predecessor: z.uuid().optional(),
 });
 const command = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("pay"), amount: textInt, billId: z.string() }),
@@ -215,6 +217,17 @@ const schema = z
     requests: z.record(z.string(), guardian),
     steps: z.record(z.string(), step),
     scenario: scenario.nullable(),
+    abandonedScenarios: z
+      .record(
+        z.uuid(),
+        scenario.extend({
+          kind: z.literal("slice"),
+          cli: z.literal(true),
+          done: z.literal(true),
+          disposition: z.literal("abandoned-unopened"),
+        }),
+      )
+      .optional(),
   })
   .superRefine(s => {
     for (const r of Object.values(s.requests)) {
@@ -268,6 +281,9 @@ export function createScenarioState(file?: string) {
         id,
         kind,
         start: String(now),
+        ...(kind === "slice" && cli && previous?.disposition === "abandoned-unopened"
+          ? { predecessor: previous.id }
+          : {}),
         ...(cli ? { cli: true as const } : {}),
         done: false,
         actors: { agent: plan(), bot: plan() },

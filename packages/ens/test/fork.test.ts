@@ -51,7 +51,9 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   const forkRpcUrl = process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com";
   const forkBlock = process.env.SEPOLIA_FORK_BLOCK ? BigInt(process.env.SEPOLIA_FORK_BLOCK) : await reader(forkRpcUrl).getBlockNumber();
   const rpcUrl = `http://127.0.0.1:${port}`;
-  const anvil = spawn(process.env.ANVIL_PATH ?? join(homedir(), ".foundry", "bin", process.platform === "win32" ? "anvil.exe" : "anvil"), [
+  const wsl = process.platform === "win32" && process.env.ANVIL_WSL === "1";
+  const anvil = spawn(wsl ? "wsl.exe" : process.env.ANVIL_PATH ?? join(homedir(), ".foundry", "bin", process.platform === "win32" ? "anvil.exe" : "anvil"), [
+    ...(wsl ? ["-d", "Ubuntu-24.04", "-u", "hands", "--", "/home/hands/.foundry/bin/anvil"] : []),
     "--fork-url", forkRpcUrl,
     "--fork-block-number", String(forkBlock), "--chain-id", "11155111", "--port", String(port),
     "--host", "127.0.0.1", "--accounts", "0", "--quiet", "--no-storage-caching",

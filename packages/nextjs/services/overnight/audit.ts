@@ -73,7 +73,13 @@ export type AuditAttempt = {
 export interface AuditPort {
   evidence?(runId: string): AuditAttempt[];
   reconcileEvidence?(runId: string): Promise<void>;
-  write(record: AuditRecord, evidence: unknown, eventId?: string): Promise<{ sequence: number }>;
+  write(
+    record: AuditRecord,
+    evidence: unknown,
+    eventId?: string,
+    options?: { isolated: true; confirmed?: boolean },
+  ): Promise<{ sequence: number }>;
+  assertIdle?(exceptEvent: string): void;
   read(limit: number): Promise<PublishedRecord[]>;
   flush(): Promise<number>;
 }
@@ -109,6 +115,11 @@ export function createAudit(options: {
   }
   const locate = (s: z.infer<typeof schema>, id: string | null, index: number): Delivery =>
     id === null ? s.creation : s.entries.find(e => e.id === id)!.parts[index].delivery;
+  function assertIdle(exceptEvent: string) {
+    const saved = state.read();
+    if (!saved.topicId || saved.entries.some(e => e.id !== exceptEvent && e.parts.some(p => !p.delivery.ack)))
+      throw Error("Another pending HCS delivery prevents isolated closure.");
+  }
   async function deliver(id: string | null, index: number, topic: string | null, wire?: string): Promise<Ack> {
     let s = state.read();
     const current = locate(s, id, index);
@@ -176,11 +187,11 @@ export function createAudit(options: {
       for (const [i, p] of e.parts.entries())
         await inspectAttempts(e.id, i, initial.topicId, p.wire, p.delivery, initial.provisionId, scoped);
   }
-  async function drain(): Promise<number> {
+  async function drain(only?: string): Promise<number> {
     let total = 0;
     const initial = state.read();
-    await reconcileAttempts(initial);
-    const outstanding = initial.entries.filter(e => e.parts.some(p => !p.delivery.ack));
+    if (!only) await reconcileAttempts(initial);
+    const outstanding = initial.entries.filter(e => (!only || e.id === only) && e.parts.some(p => !p.delivery.ack));
     if (!outstanding.length) {
       if (initial.topicId) await options.onTopic?.(initial.topicId);
       return 0;
@@ -200,6 +211,7 @@ export function createAudit(options: {
     return total;
   }
   return {
+    assertIdle,
     reconcileEvidence: runId => exclusive(state.key, () => reconcileAttempts(state.read(), runId)),
     evidence(runId) {
       const saved = state.read(),
@@ -245,15 +257,18 @@ export function createAudit(options: {
       }
       return rows;
     },
-    flush: () => exclusive(state.key, drain),
-    write: (record, evidence, id = randomUUID()) =>
+    flush: () => exclusive(state.key, () => drain()),
+    write: (record, evidence, id = randomUUID(), mode) =>
       exclusive(state.key, async () => {
         const initial = state.read();
         checkPin(initial.topicId);
+        if (mode?.isolated && !mode.confirmed) assertIdle(id);
         const body = evidenceJson(evidence);
         if (digest(body) !== record.sha256) throw Error("Full audit evidence digest does not match.");
         const wires = encodeRecord(id, record),
           saved = initial.entries.find(e => e.id === id);
+        if (mode?.confirmed && (!saved || saved.parts.some(p => !p.delivery.ack)))
+          throw Error("The closure has no complete HCS acknowledgement.");
         if (saved) {
           if (saved.body !== body || evidenceJson(saved.record) !== evidenceJson(record))
             throw Error("Audit event ID is bound to different evidence.");
@@ -261,7 +276,7 @@ export function createAudit(options: {
           state.update(s =>
             s.entries.push({ id, record, body, parts: wires.map(wire => ({ wire, delivery: { attempts: [] } })) }),
           );
-        await drain();
+        if (!mode?.confirmed) await drain(mode?.isolated ? id : undefined);
         const seq = state
           .read()
           .entries.find(e => e.id === id)!

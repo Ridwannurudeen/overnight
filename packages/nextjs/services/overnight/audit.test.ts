@@ -73,6 +73,50 @@ test("an expired lost submit acknowledgment is retried under its immutable logic
   assert(contents.includes("full lender input"));
   assert(contents.includes(a.record.sha256));
 });
+test("isolated closure submission refuses foreign pending HCS and reconciles its own lost acknowledgement without a new ID", async () => {
+  const hcs = fakeHcs(),
+    a = entry(),
+    audit = createAudit({ transport: hcs.port, initialTopic: "0.0.77" });
+  hcs.down(true);
+  await assert.rejects(audit.write(a.record, a.detail, "foreign/decision"));
+  hcs.down(false);
+  const close = () => audit.write(a.record, a.detail, "original/abandon-expired-unopened", { isolated: true });
+  await assert.rejects(close(), /pending HCS/i);
+  assert.equal(hcs.rows.length, 0);
+  assert.deepEqual(audit.evidence("original"), []);
+  hcs.advance();
+  await audit.flush();
+  hcs.lose();
+  await assert.rejects(close());
+  hcs.port.newId = () => assert.fail("Closure replay must reuse the acknowledged native transaction.");
+  assert.deepEqual(await close(), { sequence: 2 });
+  assert.equal(hcs.rows.length, 2);
+});
+test("a flush queued behind a failing HCS write reconciles the pending message before resolving", async () => {
+  const hcs = fakeHcs(),
+    a = entry(),
+    entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  const send = hcs.port.send;
+  hcs.port.send = async (...args) => {
+    const result = await send(...args);
+    entered.resolve();
+    await finish.promise;
+    throw Error("acknowledgement lost at sequence " + result.sequence);
+  };
+  const audit = createAudit({ transport: hcs.port, initialTopic: "0.0.77" });
+  const write = assert.rejects(audit.write(a.record, a.detail, "original/decision"), /acknowledgement lost/);
+  await entered.promise;
+  const flush = audit.flush();
+  finish.resolve();
+  await write;
+  assert.equal(await flush, 1);
+  assert.deepEqual(
+    audit.evidence("original").map(r => [r.status, r.sequence]),
+    [["success", 1]],
+  );
+  assert.equal(hcs.rows.length, 1);
+});
 test("a late creation receipt is retained as an orphan and never changes the chosen topic", async () => {
   const x = fakeHcs(),
     d = entry(),

@@ -8,7 +8,7 @@ import { exclusive } from "./journal";
 import { MarketExecutionError } from "./ledger";
 import type { Execution, MarketPort, PendingRequest } from "./market";
 import type { LoadedOffers } from "./offers";
-import type { Actor, CashPlan } from "./params";
+import { type Actor, type CashPlan, DEMO } from "./params";
 import { decidePolicy, fundingNeed, interest, loanDebt } from "./policy";
 import {
   type Outcome,
@@ -51,9 +51,37 @@ const snapSchema = z.object({
   pending: z.object({ collateral: z.string().regex(/^\d+$/) }).optional(),
   decisionWithHold: z.unknown().optional(),
 });
-export async function snapshot(actor: Actor, deps: RunDeps) {
-  const loaded = await deps.offers(),
-    input = savedInput(await deps.market.observe(actor, loaded.offers, deps.plan(actor)));
+export type ProposalWindow = { horizon: bigint; sleep(seconds: bigint): Promise<void> };
+export async function snapshot(actor: Actor, deps: RunDeps, window?: ProposalWindow) {
+  if (window && (await deps.market.chainNow()) >= window.horizon) throw Error("The original slice inflow has expired.");
+  const loaded = await deps.offers();
+  if (window) {
+    const deadline = performance.now() + 65_000;
+    for (let poll = 0; ; poll++) {
+      const now = await deps.market.chainNow(),
+        left = window.horizon - now;
+      if (left <= 0n) throw Error("The original slice inflow has expired.");
+      if (left > DEMO.inflowDays * DEMO.secondsPerDay || performance.now() > deadline)
+        throw Error("The chain clock did not reach an available slice quote window.");
+      const remaining = left % DEMO.secondsPerDay;
+      // The exact multiple is the final second of the old quote. The new term begins one second later.
+      if (remaining >= DEMO.secondsPerDay - 10n) break;
+      const seconds = remaining + 1n;
+      if (seconds >= left || poll >= 4 || performance.now() + Number(seconds) * 1000 > deadline)
+        throw Error("The chain clock did not reach an available slice quote window.");
+      await window.sleep(seconds);
+    }
+  }
+  const input = savedInput(await deps.market.observe(actor, loaded.offers, deps.plan(actor)));
+  if (
+    window &&
+    (input.nextInflow?.at !== window.horizon ||
+      input.secondsPerDay !== DEMO.secondsPerDay ||
+      input.now < window.horizon - DEMO.inflowDays * DEMO.secondsPerDay ||
+      input.now >= window.horizon ||
+      (window.horizon - input.now) % DEMO.secondsPerDay < DEMO.secondsPerDay - 10n)
+  )
+    throw Error("The observed slice block missed its original quote window.");
   return evidenceJson({
     decision: choose(actor, input),
     rejected: loaded.rejected.map(safeDiscoveryRejection),
@@ -93,6 +121,7 @@ export async function logStage(
   tx: string[],
   extra: unknown,
   status?: Outcome,
+  auditMode?: { isolated: true; confirmed?: boolean },
 ) {
   const { decision, rejected, verdicts, heldBills } = unpack(who, snap),
     i = decision.inputs;
@@ -130,7 +159,7 @@ export async function logStage(
       ...status.reverted.map(h => [h, "reverted"] as [string, "reverted"]),
       ...(status.pending ? [[status.pending, "pending"] as [string, "pending"]] : []),
     ];
-  return deps.audit.write(record, content, id);
+  return deps.audit.write(record, content, id, auditMode);
 }
 function permitted(actor: Actor, snap: string, expected: ScenarioRequirement | null) {
   if (!expected) return true;
@@ -172,6 +201,44 @@ function binding(d: Decision) {
     action: d.action,
     debt: d.action.type === "request-approval" && loan ? loanDebt(loan, d.inputs.now, d.inputs.secondsPerDay) : null,
   });
+}
+export function timeOnlyBorrowChange(job: ReturnType<RunState["read"]>["jobs"][string], horizon: bigint) {
+  const out = job.outcome;
+  if (
+    !job.done ||
+    !job.verified ||
+    job.recoverySource ||
+    !out ||
+    out.reason !== "revalidation-changed" ||
+    out.error ||
+    out.pending ||
+    out.request ||
+    out.recovered ||
+    out.recoveryOf ||
+    out.tx.length ||
+    out.reverted.length
+  )
+    return false;
+  const first = unpack(job.actor, job.first).decision,
+    fresh = unpack(job.actor, job.verified).decision;
+  if (
+    first.action.type !== "borrow" ||
+    fresh.action.type !== "borrow" ||
+    first.inputs.nextInflow?.at !== horizon ||
+    fresh.inputs.nextInflow?.at !== horizon ||
+    fresh.inputs.now <= first.inputs.now ||
+    fresh.inputs.now >= horizon
+  )
+    return false;
+  const a = first.action.quote,
+    b = fresh.action.quote;
+  return (
+    first.inputs.secondsPerDay === DEMO.secondsPerDay &&
+    fresh.inputs.secondsPerDay === DEMO.secondsPerDay &&
+    a.termDays > b.termDays &&
+    a.interest >= b.interest &&
+    evidenceJson({ ...a, termDays: b.termDays, interest: b.interest }) === evidenceJson(b)
+  );
 }
 function success(r: Execution, reason: string): Outcome {
   return {
@@ -547,6 +614,7 @@ export async function tick(
   deps: RunDeps,
   operationId?: string,
   requirement: ScenarioRequirement | null = null,
+  window?: ProposalWindow,
 ): Promise<TickResult> {
   const state = deps.state ?? createScenarioState(RUN_FILE);
   return exclusive(state.key, async () => {
@@ -572,7 +640,7 @@ export async function tick(
       s = state.read();
     }
     if (s.jobs[id]) return advanceTick(id, deps, state);
-    const first = await snapshot(actor, deps);
+    const first = await snapshot(actor, deps, window);
     state.update(d => {
       d.active = id;
       d.jobs[id] = { actor, requirement, first, verified: null, outcome: null, done: false, attempt: 0 };

@@ -11,6 +11,8 @@ test("financial entry refuses before configuration without an explicit command-s
   for (const [go, args] of [
     ["", ["--broadcast"]],
     ["yes", []],
+    ["", ["--broadcast", "--abandon-expired-unopened", "00000000-0000-4000-8000-000000000001"]],
+    ["yes", ["--abandon-expired-unopened", "00000000-0000-4000-8000-000000000001"]],
   ] as const) {
     const result = spawnSync(process.execPath, ["--import", "tsx", command, ...args], {
       env: { ...process.env, OVERNIGHT_TESTNET_GO: go, HEDERA_RPC_URL: "http://127.0.0.1:1" },
@@ -21,6 +23,18 @@ test("financial entry refuses before configuration without an explicit command-s
     assert.match(result.stderr, /ambient OVERNIGHT_TESTNET_GO=yes and --broadcast/);
     assert(!result.stderr.includes("127.0.0.1"));
   }
+  const invalid = spawnSync(
+    process.execPath,
+    ["--import", "tsx", command, "--broadcast", "--abandon-expired-unopened", "wrong-run"],
+    {
+      env: { ...process.env, OVERNIGHT_TESTNET_GO: "yes", HEDERA_RPC_URL: "http://127.0.0.1:1" },
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /original slice UUID/);
+  assert(!invalid.stderr.includes("127.0.0.1"));
 });
 
 function lenderTermReaders(root: string) {

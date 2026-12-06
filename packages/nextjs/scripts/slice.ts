@@ -3,29 +3,41 @@ import { PreparationError, type PreparationOptions, withCompletedPreparation } f
 import { type SliceEvidence, executeSlice } from "../services/overnight/slice";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { z } from "zod/v4";
 
 const webRoot = resolve(__dirname, "..");
 export function runLiveSlice(
   broadcast: boolean,
   options: PreparationOptions = {},
   report?: (e: SliceEvidence) => void,
+  abandonId?: string,
 ) {
   if (!broadcast) throw new PreparationError("The slice requires --broadcast.");
-  return withCompletedPreparation({ ...options, gateFile: options.gateFile ?? resolve(webRoot, GATE_FILE) }, ctx =>
-    executeSlice(ctx, { report }),
+  if (abandonId !== undefined && !z.uuid().safeParse(abandonId).success)
+    throw new PreparationError("Explicit closure requires the original slice UUID.");
+  return withCompletedPreparation(
+    { ...options, gateFile: options.gateFile ?? resolve(webRoot, GATE_FILE) },
+    async ctx => (abandonId === undefined ? executeSlice(ctx, { report }) : executeSlice(ctx, { report, abandonId })),
   );
 }
 if (require.main === module) {
   let evidence: SliceEvidence | undefined;
   (async () => {
-    const { values } = parseArgs({ options: { broadcast: { type: "boolean" } } });
+    const { values } = parseArgs({
+      options: { broadcast: { type: "boolean" }, "abandon-expired-unopened": { type: "string" } },
+    });
     if (!values.broadcast || process.env.OVERNIGHT_TESTNET_GO !== "yes")
       throw new PreparationError("The slice requires ambient OVERNIGHT_TESTNET_GO=yes and --broadcast.");
     process.chdir(webRoot);
-    const result = await runLiveSlice(true, {}, e => {
-      evidence = e;
-    });
-    console.log(JSON.stringify({ status: "repaid", ...result }, null, 2));
+    const result = await runLiveSlice(
+      true,
+      {},
+      e => {
+        evidence = e;
+      },
+      values["abandon-expired-unopened"],
+    );
+    console.log(JSON.stringify("status" in result ? result : { status: "repaid", ...result }, null, 2));
   })().catch((error: unknown) => {
     console.error(
       JSON.stringify(

@@ -55,7 +55,17 @@ npm.cmd --prefix packages/ens run check
 npm.cmd --prefix packages/ens test
 ```
 
-`npm test` in `packages/ens` forks Sepolia with Anvil (network needed, about 1 minute). Contract tests, whenever `packages/foundry` changes and from Task 4 on, must run from a child folder so Forge does not load `packages/foundry/.env`:
+`npm test` in `packages/ens` forks Sepolia with Anvil (network needed, about 1 minute).
+
+On this Windows host, set command-scoped `ANVIL_WSL=1` for the ENS suite. The
+owner installed and verified Anvil 1.7.1 at
+`/home/hands/.foundry/bin/anvil` in Ubuntu-24.04, user `hands`. The opt-in launcher
+preserves the same fork arguments and cleanup; native/default behavior remains
+available elsewhere. Verify no guest Anvil remains after the suite. Windows
+security stays unchanged, and the VPS is not used for these tests.
+
+Contract tests, whenever `packages/foundry` changes and from Task 4 on, must run
+from a child folder so Forge does not load `packages/foundry/.env`:
 
 ```powershell
 cd packages\foundry; New-Item -ItemType Directory .forge-run; Set-Content .forge-run\foundry.toml '[profile.default]' -Encoding ascii; Push-Location .forge-run; & "$HOME\.foundry\bin\forge.exe" test --root .. --offline --summary; Pop-Location; Remove-Item .forge-run -Recurse
@@ -415,7 +425,16 @@ proof keeps the CLI fence; completed replay reconciles existing HCS IDs without
 another submission. Independent review approved the final source hashes. Root
 passed 302 web tests, 53 ENS tests, 142 contract tests with the existing
 Hedera-only skip, types, strict lint, bytecode pins and the production build.
-Funded execution is next; these checks do not claim a real loan or HCS message.
+Funded execution retained one anchor and eight HCS messages but opened no loan:
+strict revalidation rejected quote changes across minute boundaries. The
+original immutable inflow then expired. A separately reviewed recovery patch
+aligns fresh proposals to their original term window and adds UUID-bound,
+canonical closure of an expired unopened run. Abandonment never counts as
+repayment. The real successor loan and repayment remain pending. All recovery
+checks are green, including 309 web tests, 53 ENS tests through the owner-requested
+WSL launcher, 142 contract tests with the existing skip and the production
+build. Both host and guest fork processes stopped. The report retains the
+original Windows policy failure and the verified WSL resolution.
 
 ## Task 9a: Parent and beta's name, before 8b
 

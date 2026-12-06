@@ -2,7 +2,7 @@ import { evidenceJson } from "./audit-wire";
 import { exclusive } from "./journal";
 import type { Actor, Lender, NoticeLevel } from "./params";
 import { DEMO, alphaNotice } from "./params";
-import { type RunDeps, approveAndResume, scenarioStep, tick } from "./run";
+import { type ProposalWindow, type RunDeps, approveAndResume, scenarioStep, tick, timeOnlyBorrowChange } from "./run";
 import { type RunState, type ScenarioKind, type ScenarioRequirement } from "./run-state";
 import type { Address } from "viem";
 
@@ -31,15 +31,23 @@ export async function receiveScenarioInflow(d: SliceDeps, actor: Actor) {
   const row = current(d).actors[actor].inflow;
   return scenarioStep(d, actor, "operator-inflow", { kind: "inflow", amount: row.amount });
 }
-function scenarioTick(actor: Actor, d: SliceDeps, phase: string, requirement: ScenarioRequirement) {
+type SliceOpening = { sleep(seconds: bigint): Promise<void>; verifyUnopened(id: string): Promise<void> };
+async function scenarioTick(
+  actor: Actor,
+  d: SliceDeps,
+  phase: string,
+  requirement: ScenarioRequirement,
+  opening?: SliceOpening & ProposalWindow,
+) {
   const { jobs, requests } = d.state.read();
   if (jobs[phase] && evidenceJson(jobs[phase].requirement) !== evidenceJson(requirement)) {
     throw Error("This scenario phase is bound to its original requirement and notice.");
   }
-  let id = phase;
+  let id = phase,
+    attempt = 1;
   // A confirmed cancellation or a decision which never sent can be reconsidered on a later replay.
   // Every new attempt keeps its own immutable intent, audit event and market operation ID.
-  for (let attempt = 1; jobs[id]?.done; attempt++) {
+  for (; jobs[id]?.done; attempt++) {
     const reason = jobs[id].outcome?.reason;
     const priorRequest = jobs[id].outcome?.request,
       settlement = priorRequest ? requests[priorRequest] : null;
@@ -51,9 +59,25 @@ function scenarioTick(actor: Actor, d: SliceDeps, phase: string, requirement: Sc
       !(settlement?.complete && settlement.outcome?.reason === "operation-cancelled")
     )
       break;
-    id = phase + "/retry-" + attempt;
+    const next = phase + "/retry-" + attempt;
+    if (opening && !jobs[next]) {
+      if (!timeOnlyBorrowChange(jobs[id], opening.horizon) || d.market.operationStatus(actor, id) !== "unseen") break;
+      await opening.verifyUnopened(id);
+    }
+    id = next;
   }
-  return tick(actor, d, id, requirement);
+  const result = await tick(actor, d, id, requirement, opening);
+  if (
+    opening &&
+    !jobs[id]?.done &&
+    result.decision.reason === "revalidation-changed" &&
+    d.market.operationStatus(actor, id) === "unseen" &&
+    timeOnlyBorrowChange(d.state.read().jobs[id], opening.horizon)
+  ) {
+    await opening.verifyUnopened(id);
+    return tick(actor, d, phase + "/retry-" + attempt, requirement, opening);
+  }
+  return result;
 }
 const chooseLender = (
   name: Lender,
@@ -62,13 +86,20 @@ const chooseLender = (
   job: string,
   type: "borrow" | "request-approval" = "borrow",
   trap?: ScenarioRequirement["trap"],
+  opening?: SliceOpening & ProposalWindow,
 ) =>
-  scenarioTick(actor, d, job, {
-    type,
-    lender: d.lenderAddress(name),
-    lenderName: d.lenderName(name),
-    ...(trap ? { trap } : {}),
-  }).then(r => {
+  scenarioTick(
+    actor,
+    d,
+    job,
+    {
+      type,
+      lender: d.lenderAddress(name),
+      lenderName: d.lenderName(name),
+      ...(trap ? { trap } : {}),
+    },
+    opening,
+  ).then(r => {
     if (
       r.status !== (type === "request-approval" ? "pending-approval" : "completed") ||
       !("quote" in r.decision.action) ||
@@ -165,9 +196,21 @@ export async function runGuardian(d: ScenarioDeps) {
   await finish(d);
   return { first, replacement, settlement, repaid };
 }
-export async function runSlice(d: SliceDeps, verify?: (loanId: bigint, hashes: readonly string[]) => Promise<void>) {
+export async function runSlice(
+  d: SliceDeps,
+  verify?: (loanId: bigint, hashes: readonly string[]) => Promise<void>,
+  opening?: SliceOpening,
+) {
   const run = current(d, "slice");
-  const opened = await chooseLender("beta", d, "agent", run.id + "/slice-open");
+  const opened = await chooseLender(
+    "beta",
+    d,
+    "agent",
+    run.id + "/slice-open",
+    "borrow",
+    undefined,
+    opening && { ...opening, horizon: BigInt(run.actors.agent.inflow.dueAt) },
+  );
   await receiveScenarioInflow(d, "agent");
   const repaid = await scenarioTick("agent", d, run.id + "/slice-repay", { type: "repay" });
   const action = repaid.decision.action;

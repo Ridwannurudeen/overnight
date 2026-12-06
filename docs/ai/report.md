@@ -1289,3 +1289,84 @@ never silently reset a replay, and never loosen the policy or exact binding.
 No starter setup, token reissue, hosted deployment, public push or submission
 occurred during these invocations. The single builder remains gated on a
 reviewed correction plan before source writes; Task9 remains behind real8b.
+
+## Task 8b recovery: reviewed source and verification checkpoint
+
+The original sixty-second policy term formula and strict revalidation binding
+are unchanged. Fresh proposals can wait for the beginning of a term window
+against the original inflow horizon; fresh revalidation never waits. A bounded
+automatic retry requires an acknowledged zero-send time-only quote change and
+a distinct immutable decision ID. Unknown, pending or financial outcomes stop.
+
+Explicit `slice --broadcast --abandon-expired-unopened <original UUID>` verifies
+the original anchor, policy refusal after the original inflow, pristine balances
+and counters at canonical blocks, zero financial intents and every required
+physical HCS acknowledgement. It freezes a read-only observation and publishes
+only its isolated closure event. Original slice/scenario/effect records remain
+archived; the explicit abandonment disposition is written last. Ordinary
+successor execution requires the verified archive and cannot turn an abandoned
+run into a repaid run. Missing-intent starts reject unknown financial history.
+
+The [fresh independent cold review](reviews/task8b-clock-recovery.md) approved
+all eleven frozen source files against `3a4623f`, manifest SHA-256
+`5312c64a5b3a1d26e567bafc640d039dcdd97dba4238ddfe75cb1f368d86c023`.
+Two blocking findings were reproduced before correction: a queued flush lost
+its global drain after a prior failure, and a missing-intent start skipped its
+financial-history fence when no archive existed. The focused regressions pass.
+Root also found and corrected a test-only TypeScript narrowing error.
+
+Root serial verification on these exact bytes:
+
+| Check | Result |
+| --- | --- |
+| Next types, Next lint and explicit zero-warning ESLint on all eleven changed files | Pass |
+| Full web suite, file concurrency 1 | 309 passed; 0 failed, skipped or cancelled; reported duration 6073250.0051 ms |
+| ENS types | Pass |
+| ENS full suite | 25 passed, 1 failed before fork launch: Windows `spawn UNKNOWN` |
+| Isolated Forge build/test, Solidity 0.8.35 | 142 passed; 0 failed; 1 existing Hedera-only skip |
+| Feed and market compiler and creation pins | Both match 0.8.35+commit.47b9dedd and approved hashes |
+| Production build with ignore-build-errors explicitly false | Pass |
+
+The ENS failure was diagnosed independently: directly invoking the same
+`anvil.exe --version` returned “An Application Control policy has blocked this
+file.” No fork transaction ran. Public Sepolia preflight had already verified
+registrar/resolver code and canonical block12279848. Root did not bypass the
+Windows policy, substitute an executable or waive the gate. The owner was
+asked to review/allow Anvil; confirmation and successful rerun remain pending.
+No live recovery command ran at this checkpoint, and this is not a green task
+or a successful successor loan.
+
+For deployment preparation, the owner reported privately installing the model
+key. Root verified only file metadata: `/etc/overnight/web.env` exists with
+permissions `600 root:root`. Its contents were not read or printed. Runtime
+model behavior remains to be verified during Task12. The ETHGlobal manual
+sign-in/security-check handoff remains separate and pending.
+
+## Task 8b recovery: all gates green through the owner-requested WSL launcher
+
+The owner instructed using their installed official, checksum-verified Linux
+Anvil in WSL, without changing Windows security or putting tests on the VPS.
+Root verified Anvil1.7.1 at `/home/hands/.foundry/bin/anvil`, Ubuntu-24.04,
+user `hands`; its local binary SHA-256 is
+`10c1c727d6c1de973aeb160e59875b9a9a23464d6e74149ee8abb30b3500311b`.
+The opt-in Windows `ANVIL_WSL=1` branch launches the exact requested command
+with the existing arguments. Default launching, the 300-second deadline,
+assertions and PID-scoped cleanup remain unchanged. No VPS test files were
+created and no Windows policy was changed.
+
+Root reran ENS types and the complete suite: **53 passed, 0 failed, skipped or
+cancelled**, 176442.8822ms. The resolver fork at block12279932 passed all27
+scenarios with62 local transactions and13966199gas. The unauthorized sibling
+write reverted. Root checked an empty guest Anvil process list before and after
+the run and confirmed Windows launcher38340 had exited. These are local fork
+transactions, never public Sepolia evidence.
+
+The fresh reviewer approved the additional launcher, and independently matched
+all12 source/test hashes. Combined manifest SHA-256:
+`8ef09abc861952010f68a6e06919941fbbb0006f7f3c6e1164328af05e2abe2f`.
+Root verified those hashes again after the successful suite. The original11
+reviewed recovery files are unchanged from the successful309 web tests,
+types/lints,142 contract tests plus existing skip, compiler/pin checks and
+production build recorded above. The only later source change is this ENS
+test launcher, checked by the full ENS run. Funded explicit closure and a real
+successor borrow/repayment remain separate next steps.

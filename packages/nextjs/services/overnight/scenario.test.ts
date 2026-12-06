@@ -331,6 +331,122 @@ test("a thin slice repays after confirmed inflow while protecting unpaid payroll
   assert.equal(r.repaid.decision.reason, "early-repayment");
   assert.equal(x.deps.state.plan("agent").payables.length, 1);
 });
+test("live slice aligns only the first observation after directory discovery across the recorded quote windows", async () => {
+  for (const [phase, lag] of [
+    [55, 29],
+    [35, 29],
+    [53, 27],
+    [58, 29],
+    [60, 29],
+  ]) {
+    const x = createFakeScenario(100_000_000_000n, "slice");
+    const start = x.market.start;
+    const discover = x.deps.offers;
+    let reads = 0;
+    x.deps.offers = async () => {
+      if (++reads === 1) x.market.now = start + BigInt(phase);
+      if (reads === 2) x.market.now += BigInt(lag);
+      return discover();
+    };
+    const waits: bigint[] = [];
+    const r = await runSlice(x.deps, undefined, {
+      sleep: async seconds => {
+        waits.push(seconds);
+        x.market.now += seconds;
+      },
+      verifyUnopened: async () => assert.fail("An aligned quote unexpectedly required a retry."),
+    });
+    assert.deepEqual(waits, [61n - BigInt(phase)]);
+    const job = x.state.read().jobs[x.state.read().scenario!.id + "/slice-open"];
+    assert.equal(BigInt(JSON.parse(job.first).decision.inputs.now), start + 61n);
+    assert.equal(BigInt(JSON.parse(job.verified!).decision.inputs.now), start + 61n + BigInt(lag));
+    assert.equal(r.repaid.decision.action.type, "repay");
+  }
+});
+
+test("live slice retries only one confirmed time-only quote change and stops on a stalled or expired observed head", async () => {
+  for (const mode of ["retry", "exhaust", "foreign", "unknown", "stalled", "expired"] as const) {
+    const x = createFakeScenario(100_000_000_000n, "slice");
+    const start = x.market.start,
+      original = x.deps.offers,
+      observe = x.market.observe.bind(x.market);
+    const id = x.state.read().scenario!.id + "/slice-open";
+    let calls = 0,
+      waits = 0,
+      certified = 0;
+    x.deps.offers = async () => {
+      calls++;
+      if (calls === 1) x.market.now = start + (mode === "stalled" ? 55n : 2n);
+      if (calls === 2 || (mode === "exhaust" && calls === 4)) x.market.now += 61n;
+      if (mode === "unknown" && calls === 2) throw Error("unknown discovery");
+      const result = await original();
+      if (mode === "foreign" && calls === 2)
+        return {
+          ...result,
+          offers: result.offers.map(o => ({ ...o, records: { ...o.records!, rateBps: o.records!.rateBps + 1n } })),
+        };
+      return result;
+    };
+    x.market.observe = async (...args) => {
+      if (mode === "expired") x.market.now = start + DEMO.inflowDays * DEMO.secondsPerDay;
+      return observe(...args);
+    };
+    const run = () =>
+      runSlice(x.deps, undefined, {
+        sleep: async seconds => {
+          waits++;
+          if (mode !== "stalled") x.market.now += seconds;
+        },
+        verifyUnopened: async phase => {
+          assert.equal(phase, id);
+          certified++;
+        },
+      });
+    if (mode === "retry") {
+      assert.equal((await run()).repaid.decision.action.type, "repay");
+      assert.equal(certified, 1);
+      assert(x.state.read().jobs[id + "/retry-1"].done);
+      continue;
+    }
+    await assert.rejects(run());
+    assert.equal(x.market.sends.length, 0);
+    assert.equal(certified, mode === "exhaust" ? 1 : 0);
+    assert.equal(
+      Object.keys(x.state.read().jobs).length,
+      mode === "exhaust" ? 2 : ["stalled", "expired"].includes(mode) ? 0 : 1,
+    );
+    if (mode === "stalled") assert(waits > 0 && waits <= 5);
+  }
+});
+test("live slice resumes an unknown verification on the original proposal without scheduling a new observation", async () => {
+  const x = createFakeScenario(100_000_000_000n, "slice"),
+    discover = x.deps.offers;
+  const id = x.state.read().scenario!.id + "/slice-open";
+  let calls = 0,
+    waits = 0;
+  x.deps.offers = async () => {
+    if (++calls === 1) x.market.now += 55n;
+    if (calls === 2) throw Error("verification unavailable");
+    return discover();
+  };
+  const run = () =>
+    runSlice(x.deps, undefined, {
+      sleep: async seconds => {
+        waits++;
+        x.market.now += seconds;
+      },
+      verifyUnopened: async () => assert.fail("Unresolved verification created a new proposal."),
+    });
+  await assert.rejects(run(), /verification unavailable/);
+  const first = x.state.read().jobs[id].first;
+  assert.equal(x.state.read().active, id);
+  assert.deepEqual(x.market.sends, []);
+  x.market.now += 28n;
+  assert.equal((await run()).repaid.decision.action.type, "repay");
+  assert.equal(waits, 1);
+  assert.equal(x.state.read().jobs[id].first, first);
+  assert.equal(x.state.read().jobs[id + "/retry-1"], undefined);
+});
 test("an unacknowledged decision blocks both actors before any financial action", async () => {
   const x = createFakeScenario(100_000_000_000n, "trap");
   x.hcs.down(true);

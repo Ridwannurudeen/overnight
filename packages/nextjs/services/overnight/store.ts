@@ -55,6 +55,41 @@ const loan = z.object({
   opening: opening.nullable().default(null),
   adjustment: adjustment.nullable().default(null),
 });
+const sliceIntent = z.strictObject({
+  id: z.uuid(),
+  start: digits,
+  maturity: digits,
+  feed: address,
+  market: address,
+  lender: address,
+  borrower: address,
+  betaName: z.string().min(1),
+  cash: address,
+  bill: address,
+  anchor: z.strictObject({ hash: hex32, block: digits, blockHash: hex32 }).nullable(),
+  gas: z.record(z.string(), z.strictObject({ address, required: digits, amount: digits })),
+  terminal: z
+    .strictObject({
+      hash: hex32,
+      block: digits,
+      blockHash: hex32,
+      loanId: digits,
+      principal: digits,
+      outstandingPrincipal: digits,
+      lenderName: z.string().min(1),
+      lender: address,
+      borrower: address,
+      rateBps: digits,
+      floorBps: digits,
+      freeBills: digits,
+      heldBills: digits,
+      cash: digits,
+      unpaidPayroll: digits,
+      buffer: digits,
+      inflowHash: hex32,
+    })
+    .nullable(),
+});
 const storeSchema = z.object({
   market: entity.nullable(),
   feed: entity.nullable().default(null),
@@ -74,42 +109,19 @@ const storeSchema = z.object({
     })
     .nullable()
     .default(null),
-  slice: z
-    .strictObject({
-      id: z.uuid(),
-      start: digits,
-      maturity: digits,
-      feed: address,
-      market: address,
-      lender: address,
-      borrower: address,
-      betaName: z.string().min(1),
-      cash: address,
-      bill: address,
-      anchor: z.strictObject({ hash: hex32, block: digits, blockHash: hex32 }).nullable(),
-      gas: z.record(z.string(), z.strictObject({ address, required: digits, amount: digits })),
-      terminal: z
-        .strictObject({
-          hash: hex32,
-          block: digits,
-          blockHash: hex32,
-          loanId: digits,
-          principal: digits,
-          outstandingPrincipal: digits,
-          lenderName: z.string().min(1),
-          lender: address,
-          borrower: address,
-          rateBps: digits,
-          floorBps: digits,
-          freeBills: digits,
-          heldBills: digits,
-          cash: digits,
-          unpaidPayroll: digits,
-          buffer: digits,
-          inflowHash: hex32,
-        })
-        .nullable(),
-    })
+  slice: sliceIntent.optional(),
+  abandonedSlices: z
+    .record(
+      z.uuid(),
+      z.strictObject({
+        slice: sliceIntent,
+        block: digits,
+        blockHash: hex32,
+        timestamp: digits,
+        observation: z.string().min(1),
+        status: z.enum(["pending", "archived"]),
+      }),
+    )
     .optional(),
   deployments: z
     .partialRecord(
@@ -328,6 +340,7 @@ export function updateStore(store: Store, change: () => void, persist: (s: Store
     change();
     persist(store);
   } catch (error) {
+    for (const key of Object.keys(store)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(store, key);
     Object.assign(store, before);
     throw error;
   }
