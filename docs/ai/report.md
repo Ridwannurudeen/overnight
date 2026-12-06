@@ -1238,3 +1238,54 @@ No actual private configuration or journal was manually opened, no key was
 printed, and no new starter setup ran. Funded Task 8b is still pending at this
 code checkpoint. There is no claim of a live borrow, repayment or HCS delivery
 from these injected tests, and no hosted demo/public push/submission yet.
+
+## Task 8b live checkpoint: unopened run retained after clock deferrals
+
+Five authorized invocations on e4a7628 used the same original run
+`c5efe1c0-8eee-42db-849b-d51568d9fc86`. They produced one confirmed feed anchor,
+one HCS topic and eight confirmed physical messages. There is still no loan,
+request, held collateral, operator cash inflow or repayment from this run.
+Root independently verified every listed financial/native receipt and read the
+public HCS records; this is an interrupted run, not successful Task8b evidence.
+The canonical anchor is block43983552 at timestamp1796517234. The immutable run
+start is1796517197 and maturity1796522657. Its planned inflow at1796518937
+(02:02:17 WAT) has now passed. No invocation moved that original clock.
+
+The first decision observed elapsed55seconds, term29 and interest3711cents.
+The fresh comparison29seconds later observed elapsed84seconds, term28 and
+interest3583cents. The exact action binding correctly logged
+`revalidation-changed` without sending a loan. Later new proposals also crossed
+one-minute term boundaries. A retry recorded its decision but stopped before
+its verification checkpoint; its precise thrown cause was not retained by the
+original CLI. An allowlisted application projection showed verification and
+outcome absent, with no active step/guardian. Fresh independent public ENS and
+Hedera probes passed and confirmed the pristine accounts. A supported replay
+then recorded that stale proposal's zero-send outcome. Subsequent observed
+callers retained only fixed error classes and repository basename/line frames,
+never raw exception messages, request bodies, endpoints or keys.
+
+The HCS topic is [0.0.11754099](https://hashscan.io/testnet/topic/0.0.11754099).
+All nine native transactions below independently returned SUCCESS. Their
+charged fees are native audit fees only; they exclude the EVM anchor fee.
+Audit native charged fees: 45457345 tinybar (0.45457345 HBAR).
+
+| Phase | Receipt | Public message |
+| --- | --- | --- |
+| feed-anchor | [success](https://hashscan.io/testnet/transaction/0xdd6a22508e177ced85c11dad93fd3f1095f4bdb23a84426be09bbc058c8427f2) | Hedera block43983552 |
+| topic | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796517256-768210746) | Topic creation |
+| slice-open/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796517259-293176097) | [sequence 1](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/1) |
+| slice-open/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796517282-760812144) | [sequence 2](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/2) |
+| slice-open/retry-1/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796517676-953332248) | [sequence 3](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/3) |
+| slice-open/retry-1/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796518494-995545693) | [sequence 4](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/4) |
+| slice-open/retry-2/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796518678-633425897) | [sequence 5](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/5) |
+| slice-open/retry-2/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796518708-915803845) | [sequence 6](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/6) |
+| slice-open/retry-3/decision | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796518875-080570151) | [sequence 7](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/7) |
+| slice-open/retry-3/outcome/0 | [SUCCESS](https://hashscan.io/testnet/transaction/0.0.11751425-1796518906-458977575) | [sequence 8](https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754099/messages/8) |
+
+The original CLI still refuses to call this completed. The next code correction
+adds explicit, verified closure for an expired unopened run and safe timing for
+fresh proposals. It must preserve every original intent, receipt and HCS record,
+never silently reset a replay, and never loosen the policy or exact binding.
+No starter setup, token reissue, hosted deployment, public push or submission
+occurred during these invocations. The single builder remains gated on a
+reviewed correction plan before source writes; Task9 remains behind real8b.
