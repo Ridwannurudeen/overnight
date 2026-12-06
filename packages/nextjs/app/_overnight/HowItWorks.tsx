@@ -67,11 +67,11 @@ export function HowItWorks({ state }: { state: DashboardState }) {
             </span>
           </span>
         </li>
-        <li className={`${card} relative p-5 md:col-span-2 xl:col-span-1`}>
-          <p className="mb-4 flex items-center gap-2 rounded-[10px] border border-dashed border-ov-acc-line px-3 py-2 text-xs leading-5 text-ov-acc-t xl:hidden">
-            <LockClosedIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
-            Boundary: only typed fields cross from the model to code.
-          </p>
+        <li className="flex items-center gap-2 rounded-[10px] border border-dashed border-ov-acc-line px-3 py-2 text-xs leading-5 text-ov-acc-t md:col-span-2 xl:hidden">
+          <LockClosedIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Boundary: only typed fields cross from the model to code.
+        </li>
+        <li className={`${card} relative p-5`}>
           <div className={stageHead}>
             <CodeBracketSquareIcon aria-hidden="true" className="h-5 w-5 text-ov-ok" />
             <span className={step}>03</span>
@@ -85,7 +85,7 @@ export function HowItWorks({ state }: { state: DashboardState }) {
             <li>Large loans wait for a guardian.</li>
           </ul>
         </li>
-        <li className={`${card} p-5 md:col-span-2 xl:col-span-1`}>
+        <li className={`${card} p-5`}>
           <div className={stageHead}>
             <QueueListIcon aria-hidden="true" className="h-5 w-5 text-ov-info" />
             <span className={step}>04</span>
