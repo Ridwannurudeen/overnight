@@ -10,6 +10,7 @@
     "gate": "node --env-file=.env.local --import tsx scripts/gate.ts",
     "lint": "next lint",
     "prepare:overnight": "node --import tsx scripts/prepare.ts",
+    "fund:lenders": "node --import tsx scripts/fund-lenders.ts",
     "register:directory": "node --import tsx scripts/register-directory.ts",
     "slice": "node --import tsx scripts/slice.ts",
     "serve": "next start",

@@ -20,7 +20,7 @@ import { labelhash, namehash } from "viem/ens";
 import { registrarAbi, registryAbi, resolverAbi, tokenAbi, factoryAbi, universalAbi } from "../src/abis.js";
 import { addressQuery, allRoles, createLender, dnsName, editRoles, profileAbi, proveIsolation, publishNotice, quoteParent, reader, registerParent, resolveCalls, send, setLenderRecords, verifyDeployment, type Writer } from "../src/chain.js";
 import { deployment } from "../src/deployment.js";
-import { createBetaDirectory } from "../src/directory.js";
+import { createBetaDirectory, createDirectoryChild } from "../src/directory.js";
 import { discoverLenders } from "../src/index.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
 import { keys, type LenderRecords } from "../src/records.js";
@@ -270,7 +270,18 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   mark("setup/register");
   const directory = await registerParent(client, owner, parent, advanceCommitment);
   mark("setup/create alpha");
-  const a = await createLender(client, owner, parent, "alpha", lenderA.account.address, records);
+  const completed = {runId:"19a2ef8b-ec12-428f-9f7b-56d692b72d04",repaymentHash:zeroHash,parentHash:directory.transactionHash,accountsBlockHash:zeroHash};
+  const childInput = (label:"alpha"|"gamma", account:Address) => ({
+    parent,label,lender:account,gateHash:zeroHash,completedBlock:"99",published:false,completed,
+    records:{...records,callFloorBps:label==="alpha"?8000:9900,maxPrincipalCents:String(records.maxPrincipalCents)},
+  });
+  const childFile=(label:string)=>{
+    const file=join(process.cwd(),".register-"+parent.slice(0,-4)+"."+label+".json");
+    t.after(()=>{if(existsSync(file)) unlinkSync(file);});
+    return file;
+  };
+  const alphaFile=childFile("alpha"), alphaInput=childInput("alpha",lenderA.account.address);
+  const a=await createDirectoryChild(client,owner,alphaInput,alphaFile,advanceCommitment);
   mark("setup/create beta");
   const betaFile = join(process.cwd(),".register-" + parent.slice(0,-4) + ".beta.json");
   t.after(()=>{if(existsSync(betaFile)) unlinkSync(betaFile);});
@@ -665,6 +676,29 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
   });
 
   const noticeResource = BigInt(keccak256(toHex(keys.notice))), rateResource = BigInt(keccak256(toHex(keys.rateBps)));
+  await scenario("remaining children preserve parent history, recover both original calls and isolate every sibling",async()=>{
+    const gammaFile=childFile("gamma"),input=childInput("gamma",lenderC.account.address),start=await client.getTransactionCount({address:owner.account.address});
+    const create=()=>createDirectoryChild(client,owner,input,gammaFile,advanceCommitment);
+    for (const to of [deployment.factory,directory.subregistry]) {
+      const drop=t.mock.method(owner,"sendRawTransaction",async(args:Parameters<typeof relay>[0])=>{
+        assert(isAddressEqual(parseTransaction(args.serializedTransaction).to!,to));
+        await relay(args);
+        throw Error("Synthetic remaining child acknowledgement loss");
+      });
+      try { await assert.rejects(create(),/acknowledgement loss/); }
+      finally {drop.mock.restore();}
+    }
+    const gamma=await create();
+    assert.deepEqual(await create(),gamma);
+    assert(gamma.transactions.some(r=>r.phase==="gamma-register"&&r.status==="success"));
+    assert.deepEqual(await createDirectoryChild(client,owner,{...alphaInput,published:true},alphaFile),a);
+    await assert.rejects(createDirectoryChild(client,owner,input,childFile("occupied-gamma")),/occupied/);
+    assert.equal(await client.getTransactionCount({address:owner.account.address}),start+2);
+    const block=await client.getBlock();
+    const members=[a,b,gamma];
+    for(const own of members)for(const other of members)if(own!==other)
+      assert.equal((await proveIsolation(client,own.lender,own.name,other.name,{number:block.number,hash:block.hash})).blocked,true);
+  });
   function deniedBy(name: "EACUnauthorizedAccountRoles" | "EACCannotGrantRoles", resource: bigint, role: bigint, caller: Address) {
     return (error: unknown) => {
       const cause = error instanceof BaseError ? error.walk(e => e instanceof ContractFunctionRevertedError) : undefined;
@@ -772,7 +806,7 @@ test("ENSv2 Sepolia fork: registration, enumeration, validation and EAC isolatio
     await send(client, owner, directory.subregistry, encodeFunctionData({ abi: registryAbi, functionName: "register", args: ["unwired", owner.account.address, zeroAddress, zeroAddress, 0n, 9999999999n] }));
     const c = await createLender(client, owner, parent, "charlie", lenderC.account.address, { ...records, rateBps: 350 });
     const result = await discoverLenders(parent, options);
-    assert.deepEqual(result.lenders.map(l => l.name), [a.name, b.name, c.name]);
+    assert.deepEqual(result.lenders.map(l => l.name), [a.name, b.name, c.name, "gamma."+parent]);
     assert.equal(result.rejected.length, 5);
     for (const [label, pattern] of [["missing", /Missing required text record: notice/], ["malformed", /Malformed unsigned integer/], ["unresolved", /lender ETH address/], ["unwired", /lender resolver/], ["removed", /not registered or has expired/]] as const) assert.match(result.rejected.find(r => r.name === `${label}.${parent}`)?.reason ?? "", pattern);
   });

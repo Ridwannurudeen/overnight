@@ -32,7 +32,7 @@ import { readPrivateFile, writePrivateFile } from "./private-file.js";
 
 type Step = "subregistry" | "resolver" | "commit" | "approve" | "register" | "mint";
 export type TransactionEvidence = {
-  phase: Step | "beta-resolver" | "beta-register";
+  phase: Step | `${"alpha" | "beta" | "gamma"}-${"resolver" | "register"}`;
   hash: Hex;
   status: "unconfirmed" | "discarded" | "success" | "reverted";
 };
@@ -62,7 +62,12 @@ interface Checkpoint {
 const randomWord = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
 const word = (value: unknown): value is Hex => typeof value === "string" && isHex(value) && value.length === 66;
 const steps: Step[] = ["subregistry", "resolver", "commit", "approve", "register", "mint"];
-type Call = { to: Address; data: Hex };
+type Call = { to: Address; data: Hex; value?: bigint };
+function expectedValue(call: Call) {
+  const value = call.value ?? 0n;
+  if (value < 0n || (value > 0n && call.data !== "0x")) throw Error("A native funding transfer requires empty calldata.");
+  return value;
+}
 type BlockIdentity = { number: bigint; hash: Hex };
 export function minedBlock<T extends BlockIdentity>(block: T): T {
   if (typeof block.number !== "bigint" || block.number < 0n || !word(block.hash))
@@ -93,7 +98,8 @@ export async function verifyCall(
     !isAddressEqual(tx.from, owner) ||
     !tx.to ||
     !isAddressEqual(tx.to, call.to) ||
-    tx.value !== 0n ||
+    tx.value !== expectedValue(call) ||
+    (tx.value > 0n && (!receipt.to || !isAddressEqual(receipt.to, call.to) || !isAddressEqual(receipt.from, owner))) ||
     tx.input.toLowerCase() !== call.data.toLowerCase() ||
     tx.blockNumber !== receipt.blockNumber ||
     tx.blockHash !== receipt.blockHash
@@ -118,10 +124,10 @@ export async function relaySaved(
   if (
     keccak256(signed) !== hash ||
     tx.chainId !== sepolia.id ||
-    (tx.value ?? 0n) !== 0n ||
+    (tx.value ?? 0n) !== expectedValue(call) ||
     !tx.to ||
     !isAddressEqual(tx.to, call.to) ||
-    tx.data?.toLowerCase() !== call.data.toLowerCase() ||
+    (tx.data ?? "0x").toLowerCase() !== call.data.toLowerCase() ||
     tx.nonce === undefined ||
     !isAddressEqual(await recoverTransactionAddress({ serializedTransaction: signed }), owner)
   )

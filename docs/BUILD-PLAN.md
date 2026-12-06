@@ -451,6 +451,8 @@ Implemented guarded entry: `tools\bin\yarn.cmd workspace @sh/nextjs register:dir
 
 ## Task 9 remainder: Alpha, gamma and isolation, after 8b
 
+Implemented and independently cold-reviewed against b09294e. Root gates pass: 317 web tests, 58 ENS tests including the WSL Sepolia fork, 142 contract tests with the existing Hedera-only skip, types, strict lint, compiler pins and production build. The guarded funding and remaining-directory commands are ready; actual funding, Alpha/Gamma registrations and public isolation evidence remain pending. See the report for the frozen source manifest and historical association preflight.
+
 - Implement resumable `fund-lenders.ts`: chain 11155111, `--broadcast` and explicit go, 0.005 ETH per lender only as needed, no repeat funding on replay.
 - Quote, mint only necessary payment tokens, register/create actual alpha and gamma with verified Hedera identifiers, market and call floor; discover all from the parent. Preserve every receipt and individual resolver rights.
 - Prove one lender cannot edit another with a transaction or exact simulation. E0 role bits are decided by the deployed fork, not an unverified main-branch constant.

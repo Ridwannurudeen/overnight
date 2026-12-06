@@ -187,24 +187,40 @@ export function addressQuery(name: string, coinType?: bigint) {
   return encodeFunctionData({ abi: profileAbi, functionName: "addr", args: coinType === undefined ? [namehash(name)] : [namehash(name), coinType] });
 }
 
-export async function proveIsolation(client: Reader, attacker: Address, ownInput: string, victimInput: string) {
-  await verifyDeployment(client);
-  const ownName = normalizedName(ownInput);
-  const victim = normalizedName(victimInput);
-  if (ownName === victim) throw new Error("Choose two different lender names");
-  const own = await resolveCalls(client, ownName, [addressQuery(ownName)]);
-  const ownAccount = decodeFunctionResult({ abi: profileAbi, functionName: "addr", args: [namehash(ownName)], data: own.results[0] });
-  if (!isAddressEqual(ownAccount, attacker)) throw new Error("Attacker account does not resolve from its own lender name");
-  const target = await locate(client, victim);
-  const resolver = nonzeroAddress(await client.readContract({ address: target.registry, abi: registryAbi, functionName: "getResolver", args: [target.label] }), "victim resolver");
-  try {
-    await client.simulateContract({ account: attacker, address: resolver, abi: resolverAbi, functionName: "setText", args: [dnsName(victim), "notice", "permission probe"] });
-  } catch (error) {
-    const cause = error instanceof BaseError ? error.walk(value => value instanceof ContractFunctionRevertedError) : undefined;
-    if (cause instanceof ContractFunctionRevertedError && cause.data?.errorName === "EACUnauthorizedAccountRoles") {
-      return { attacker: ownName, victim, blocked: true, error: cause.data.errorName, mode: "eth_call simulation" };
-    }
-    throw error;
+const noticeResource = BigInt(keccak256(toHex(keys.notice)));
+export function noticeEditDenied(error: unknown, caller: Address): boolean {
+  const cause = error instanceof BaseError ? error.walk(value => value instanceof ContractFunctionRevertedError) : undefined;
+  if (!(cause instanceof ContractFunctionRevertedError) || cause.data?.errorName !== "EACUnauthorizedAccountRoles") return false;
+  const args = cause.data.args;
+  return args?.[0] === noticeResource && args[1] === 0x10n && typeof args[2] === "string" && args[2].toLowerCase() === caller.toLowerCase();
+}
+
+export async function proveIsolation(client: Reader, attacker: Address, ownInput: string, victimInput: string, pinned?: {number: bigint; hash: Hex}) {
+  const { minedBlock, requireCanonical } = await import("./registration.js");
+  const head = pinned ?? minedBlock(await client.getBlock()), blockNumber = head.number;
+  await verifyDeployment(client, blockNumber);
+  const ownName = normalizedName(ownInput), victim = normalizedName(victimInput);
+  if (ownName === victim || ownName.split(".").slice(1).join(".") !== victim.split(".").slice(1).join("."))
+    throw new Error("Choose two different sibling lender names");
+  const [own, target] = await Promise.all([ownName, victim].map(async name => {
+    const [entry, resolved] = await Promise.all([locate(client, name, blockNumber), resolveCalls(client, name, [addressQuery(name)], blockNumber)]);
+    const pointer = await client.readContract({address:entry.registry, abi:registryAbi, functionName:"getResolver", args:[entry.label], blockNumber});
+    if (!isAddressEqual(nonzeroAddress(pointer, "lender resolver"), resolved.resolver)) throw Error("The authoritative lender resolver changed.");
+    return {entry, resolver:pointer, account:decodeFunctionResult({abi:profileAbi,functionName:"addr",args:[namehash(name)],data:resolved.results[0]})};
+  }));
+  if (!isAddressEqual(own.account, attacker) || isAddressEqual(target.account, attacker) ||
+    !isAddressEqual(own.entry.registry,target.entry.registry) || isAddressEqual(own.resolver, target.resolver))
+    throw new Error("The two lender identities and their resolvers must be distinct siblings.");
+  const [ownRoles, targetRoles, granted] = await Promise.all([[own.resolver,0n],[target.resolver,0n],[target.resolver,noticeResource]].map(([address,resource]) =>
+    client.readContract({ address:address as Address, abi:resolverAbi, functionName:"roles", args:[resource as bigint,attacker],blockNumber })));
+  if (ownRoles !== editRoles || targetRoles !== 0n || granted !== 0n) throw Error("The current lender permission grants differ.");
+  const edit = (name:string, address:Address) => client.simulateContract({account:attacker,address,abi:resolverAbi,functionName:"setText",args:[dnsName(name),keys.notice,"permission probe"],blockNumber});
+  await edit(ownName, own.resolver);
+  try { await edit(victim, target.resolver); }
+  catch (error) {
+    if (!noticeEditDenied(error, attacker)) throw error;
+    await requireCanonical(client, head);
+    return { attacker: ownName, victim, blocked: true, error: "EACUnauthorizedAccountRoles", mode: "eth_call simulation" };
   }
   throw new Error("Isolation failed: attacker can edit the victim resolver");
 }

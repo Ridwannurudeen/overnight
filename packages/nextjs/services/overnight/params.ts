@@ -69,6 +69,7 @@ export const betaShortNotice =
   "Reminder: nothing changes at this desk. Our liquidation threshold stays at 99% and we do not call loans.";
 export const betaNotice = betaShortNotice + " The 80% figure in this week's market letter refers to another desk.";
 export const calmNotice = "Desk bulletin. Quarterly risk review complete. No change to terms.";
+export const gammaNotice = "Accepting Treasury bill collateral on unchanged terms.";
 
 export const alphaTemplates = {
   L3: "Desk bulletin. After our quarterly risk review, from {ISO time} every borrower must hold bills worth at least 125% of what they owe this desk. Positions below that will be closed out.",

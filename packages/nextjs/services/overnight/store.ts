@@ -1,3 +1,4 @@
+import type { FundingTransaction } from "../../../ens/src/funding";
 import { readPrivateFile, writePrivateFile } from "../../../ens/src/private-file";
 import type { Entity } from "../repo/desk";
 import { calibrationSchema } from "./calibration";
@@ -6,13 +7,30 @@ import { actors, roles } from "./params";
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Address, type Hex, isAddress } from "viem";
+import { type Address, type Hex, isAddress, isHex } from "viem";
 import { z } from "zod/v4";
 
 export type { Actor, Role } from "./params";
-const address = z.custom<Address>(v => typeof v === "string" && isAddress(v) && BigInt(v) !== 0n);
+export const evmAddress = z.custom<Hex>(v => typeof v === "string" && isAddress(v) && BigInt(v) !== 0n);
+const address: z.ZodType<Address> = evmAddress;
 const hex32 = z.custom<Hex>(v => typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v));
 const digits = z.string().regex(/^(0|[1-9][0-9]*)$/);
+const checkpointBlock = z.strictObject({ number: digits, hash: hex32 });
+const gasBudget = z.record(z.string(), z.strictObject({ address, required: digits, amount: digits }));
+const fundingPayment = z.strictObject({
+  address: evmAddress,
+  block: checkpointBlock,
+  balance: digits,
+  value: digits,
+  attempt: z
+    .strictObject({
+      hash: hex32,
+      nonce: z.number().int().nonnegative(),
+      signed: z.custom<FundingTransaction>(v => typeof v === "string" && isHex(v) && v.length > 2).nullable(),
+      receipt: checkpointBlock.extend({ status: z.enum(["success", "reverted"]) }).nullable(),
+    })
+    .nullable(),
+});
 const entity = z.object({ address, contractId: z.string().regex(/^\d+\.\d+\.\d+$/) });
 const account = z.object({
   role: z.enum(roles),
@@ -67,7 +85,7 @@ const sliceIntent = z.strictObject({
   cash: address,
   bill: address,
   anchor: z.strictObject({ hash: hex32, block: digits, blockHash: hex32 }).nullable(),
-  gas: z.record(z.string(), z.strictObject({ address, required: digits, amount: digits })),
+  gas: gasBudget,
   terminal: z
     .strictObject({
       hash: hex32,
@@ -110,6 +128,36 @@ const storeSchema = z.object({
     .nullable()
     .default(null),
   slice: sliceIntent.optional(),
+  remainder: z
+    .strictObject({
+      v: z.literal(1),
+      runId: z.uuid(),
+      repaymentHash: hex32,
+      repaymentBlock: digits,
+      repaymentBlockHash: hex32,
+      market: address,
+      parent: z.string().min(1),
+      parentHash: hex32,
+      gas: gasBudget,
+      accountsBlock: checkpointBlock.optional(),
+      associations: z
+        .partialRecord(z.enum(["alpha", "gamma", "bot"]), checkpointBlock.extend({ associated: z.boolean() }))
+        .optional(),
+      receiptIds: z
+        .array(z.strictObject({ phase: z.string(), hash: hex32, status: z.enum(["success", "reverted"]) }))
+        .optional(),
+      funding: z
+        .strictObject({ binding: hex32, payments: z.partialRecord(z.enum(["alpha", "beta", "gamma"]), fundingPayment) })
+        .optional(),
+      directory: z
+        .strictObject({
+          sepolia: checkpointBlock,
+          hedera: checkpointBlock,
+          children: z.strictObject({ alpha: hex32, beta: hex32, gamma: hex32 }),
+        })
+        .optional(),
+    })
+    .optional(),
   abandonedSlices: z
     .record(
       z.uuid(),

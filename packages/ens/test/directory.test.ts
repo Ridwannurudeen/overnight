@@ -21,9 +21,23 @@ import { tokenAbi, registrarAbi } from "../src/abis.js";
 import { resumeRegistration, relaySaved, type TransactionEvidence } from "../src/registration.js";
 import { createBetaDirectory, projectAccount } from "../src/directory.js";
 import { readPrivateFile, writePrivateFile } from "../src/private-file.js";
+import { ContractFunctionRevertedError, encodeErrorResult } from "viem";
+import { keys } from "../src/records.js";
+import { resolverAbi } from "../src/abis.js";
 
 const address = (n: number) => padHex(toHex(n), { size: 20 }) as Address;
 const word = (n: number) => padHex(toHex(n), { size: 32 });
+test("the permission proof accepts only the caller's exact notice-resource setText denial", async () => {
+  const { noticeEditDenied } = await import("../src/chain.js");
+  const caller = address(8), resource = BigInt(keccak256(toHex(keys.notice)));
+  const denied = (id: bigint, bit: bigint, signer: Address) => new ContractFunctionRevertedError({
+    abi: resolverAbi, functionName: "setText", data: encodeErrorResult({abi:resolverAbi,
+      errorName:"EACUnauthorizedAccountRoles", args:[id, bit, signer]}),
+  });
+  assert(noticeEditDenied(denied(resource,16n,caller),caller));
+  for (const error of [denied(0n,16n,caller),denied(resource,1n,caller),denied(resource,16n,address(9)),new Error("EACUnauthorizedAccountRoles")])
+    assert.equal(noticeEditDenied(error,caller),false);
+});
 test("launching the ENS implementation cannot self-admit forged completed setup on stdin", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ens-bypass-")),
     probe = join(dir, "probe.cjs"),
@@ -165,6 +179,26 @@ test("directory checks network before signer access and rejects a different vali
   );
   assert.equal(keys, 1);
 });
+test("native funding requires the exact Sepolia payer, value, recipient, nonce and empty calldata", async () => {
+  const { verifyCall } = await import("../src/registration.js");
+  const owner = privateKeyToAccount(generatePrivateKey()), to = address(17), amount = 5_000_000_000_000_000n;
+  const signed = await owner.signTransaction({ type: "legacy", chainId: 11155111, to, gas: 21000n, gasPrice: 1n, nonce: 3, value: amount }) as TransactionSerialized;
+  const hash = keccak256(signed), blockHash = word(41);
+  const tx = { hash, from: owner.address, to, value: amount, input: "0x", nonce: 3, chainId: 11155111, blockHash, blockNumber: 41n };
+  const receipt = { transactionHash: hash, status: "success", from: owner.address, to, blockHash, blockNumber: 41n };
+  const client = { getTransaction: async () => tx, getTransactionReceipt: async () => receipt, getBlock: async () => ({ number: 41n, hash: blockHash }), waitForTransactionReceipt: async () => receipt } as unknown as Reader;
+  const wallet = { account: owner } as Writer;
+  const call = { to, value: amount, data: "0x" as const };
+  await relaySaved(client, wallet, hash, signed, call);
+  await verifyCall(client, owner.address, hash, call, undefined, { nonce: 3 });
+  for (const changed of [{ ...call, value: amount - 1n }, { ...call, to: address(18) }, { ...call, data: "0x01" as Hex }]) {
+    await assert.rejects(relaySaved(client, wallet, hash, signed, changed));
+    await assert.rejects(verifyCall(client, owner.address, hash, changed));
+  }
+  await assert.rejects(verifyCall(client, owner.address, hash, call, undefined, { nonce: 4 }));
+  receipt.to = address(18);
+  await assert.rejects(verifyCall(client, owner.address, hash, call));
+});
 test("an existing malformed fixed directory checkpoint is preserved before any proxy or parent operation", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ens-plan-")),
     file = join(dir, "plan.json");
@@ -209,6 +243,22 @@ test("an existing malformed fixed directory checkpoint is preserved before any p
     await assert.rejects(createBetaDirectory(client, wallet, input, file), /checkpoint|intent/i);
     assert.equal(predictions, 0);
     assert.equal(readPrivateFile(file), raw);
+  }
+  unlinkSync(file);
+  const completed = { runId: "705e781e-6196-4bfc-b630-b87187d32094", repaymentHash: word(30), parentHash: word(31), accountsBlockHash: word(32) };
+  const childClient = {
+    ...client,
+    readContract: async (args: { functionName: string }) =>
+      args.functionName === "predictProxyAddress" ? address(21) : client.readContract(args as never),
+  } as unknown as Reader;
+  for (const label of ["alpha", "gamma"] as const) {
+    const childInput = { ...input, label, completed, records: { ...input.records, callFloorBps: label === "alpha" ? 8000 : 9900 } };
+    await assert.rejects(createBetaDirectory(childClient, wallet, childInput, file), /finished parent registration/i);
+    assert(existsSync(file), "The child intent must be durable without creating a parent");
+    const original = readPrivateFile(file);
+    await assert.rejects(createBetaDirectory(childClient, wallet, { ...childInput, completed: { ...completed, repaymentHash: word(39) } }, file), /different inputs/);
+    assert.equal(readPrivateFile(file), original);
+    unlinkSync(file);
   }
 });
 test("changed child intent or occupied saved nonce refuses without broadcasting", async () => {

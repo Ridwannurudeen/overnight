@@ -1459,3 +1459,39 @@ loan, inflow, financial approval or audit submission occurred. The root public
 checker decoded all14 historical topic records, including the earlier run and
 closure. Task8b is complete; Task9 remainder may now require and authenticate
 this original repayment proof before new account or ENS effects.
+
+## Task 9 remainder: reviewed implementation and root gates
+
+The remaining-account, native lender-funding and Alpha/Gamma directory paths
+are implemented. They require the original completed Task8b repayment, preserve
+Beta's existing journal and post-repayment balances, persist signed funding
+before relay, and verify historical receipts rather than replenish spent gas.
+Current parent/child membership and all six directed sibling notice denials
+are verified at a shared head. Unauthorized writes are exact simulations,
+not public transactions. Delta remains outside this step.
+
+The [independent cold review](reviews/task9-remainder-cold-review.md) approved
+all18 frozen source/test paths against b09294e. Manifest SHA-256:
+`afa81cf16d6a2f8d33a0a37d17ec0181fe98c8f935be2b98aa6c677e8a28f791`.
+Root verified every source hash before the broad gates.
+
+| Root check | Result |
+| --- | --- |
+| Web types, Next lint and zero-warning ESLint on all ten changed web TypeScript files | Pass |
+| Full serial web suite | 317 passed; zero failed, skipped or cancelled; 230900.2759ms |
+| ENS types and full suite | 58 passed; zero failed, skipped or cancelled; 164052.8103ms |
+| WSL Sepolia fork at12280273 | 28 scenarios, 64 local transactions, 14829085gas |
+| Isolated Forge0.8.35 build/test | 142 passed; zero failed; one existing Hedera-only skip |
+| Compiler and both creation-code pins | Match approved Solidity0.8.35 values |
+| Production build with ignore-build-errors false | Pass, including static generation and build traces |
+
+The fork's canonical hash was
+`0xac99bb116f65b3fafa2d830226c74fe65ce75e9a32e9e6a4651861ec7cb0d07b`.
+Root verified Windows launcher40840 exited and no guest Anvil process remained.
+No VPS test environment or Windows security change was used.
+
+Root also independently tested the historical association assumption against
+the real public Hedera RPC. Beta's CashShim association is false at its
+original funding block43979376 and true at association block43979381. Both
+canonical headers were rechecked after the reads. These were read-only calls.
+No Task9 funding or Alpha/Gamma registration has run at this checkpoint.

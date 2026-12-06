@@ -69,13 +69,15 @@ export async function projectAccount(client: Reader, readKey: () => string | und
 }
 export interface DirectoryInput {
   parent: string;
+  label?: "alpha" | "beta" | "gamma";
+  completed?: { runId: string; repaymentHash: Hex; parentHash: Hex; accountsBlockHash: Hex };
   lender: Address;
   gateHash: Hex;
   completedBlock: string;
   published: boolean;
   records: Omit<LenderRecords, "maxPrincipalCents"> & { maxPrincipalCents: string };
 }
-export async function executeProjectDirectory(input: DirectoryInput, report?: ReportEvidence) {
+export async function projectClients(): Promise<{ client: Reader; wallet: Writer }> {
   if (process.env.OVERNIGHT_TESTNET_GO !== "yes") throw Error("Sepolia signing is disabled.");
   const file = fileURLToPath(new URL("../.env", import.meta.url));
   if (existsSync(file)) loadEnvFile(file);
@@ -86,7 +88,11 @@ export async function executeProjectDirectory(input: DirectoryInput, report?: Re
     chain: sepolia,
     transport: http(process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 0 }),
   });
-  return createBetaDirectory(client, wallet, input, undefined, undefined, report);
+  return { client, wallet };
+}
+export async function executeProjectDirectory(input: DirectoryInput, report?: ReportEvidence) {
+  const { client, wallet } = await projectClients();
+  return createDirectoryChild(client, wallet, input, undefined, undefined, report);
 }
 type Attempt = {
   hash: Hex;
@@ -108,7 +114,7 @@ type Checkpoint = {
 };
 const word = (v: unknown): v is Hex => typeof v === "string" && isHex(v) && v.length === 66;
 
-async function proveBeta(
+async function proveChild(
   client: Reader,
   name: string,
   registry: Address,
@@ -121,8 +127,8 @@ async function proveBeta(
 ) {
   const entry = await locate(client, name, block);
   const [pointer, sub, code, roles] = await Promise.all([
-    client.readContract({ address: registry, abi: registryAbi, functionName: "getResolver", args: ["beta"], blockNumber: block }),
-    client.readContract({ address: registry, abi: registryAbi, functionName: "getSubregistry", args: ["beta"], blockNumber: block }),
+    client.readContract({ address: registry, abi: registryAbi, functionName: "getResolver", args: [entry.label], blockNumber: block }),
+    client.readContract({ address: registry, abi: registryAbi, functionName: "getSubregistry", args: [entry.label], blockNumber: block }),
     client.getCode({ address: resolver, blockNumber: block }),
     client.readContract({ address: resolver, abi: resolverAbi, functionName: "roles", args: [0n, lender], blockNumber: block }),
   ]);
@@ -136,7 +142,7 @@ async function proveBeta(
     code === "0x" ||
     roles !== editRoles
   )
-    throw Error("Beta receipt does not establish its registry, owner, resolver or lender permissions.");
+    throw Error("The child receipt does not establish its registry, owner, resolver or lender permissions.");
   const texts = Object.entries(textRecords(records)),
     node = namehash(name);
   const queries = [
@@ -167,11 +173,11 @@ async function proveBeta(
     !decodeFunctionResult({ abi: profileAbi, functionName: "hasAddr", data: rows[3] }) ||
     texts.some(([, value], i) => decodeAbiParameters([{ type: "bytes" }], rows[i + 4])[0] !== toHex(value))
   )
-    throw Error("Beta receipt does not prove the exact raw ENS address and text records.");
+    throw Error("The child receipt does not prove the exact raw ENS address and text records.");
   return { tokenId: entry.state.tokenId, resource: entry.state.resource };
 }
 
-export async function createBetaDirectory(
+export async function createDirectoryChild(
   client: Reader,
   wallet: Writer,
   input: DirectoryInput,
@@ -181,17 +187,22 @@ export async function createBetaDirectory(
 ) {
   await verifyDeployment(client);
   const parent = normalizedName(input.parent),
-    name = "beta." + parent,
+    label = input.label ?? "beta",
+    name = label + "." + parent,
     owner = wallet.account.address;
   if (
     parent !== input.parent ||
     parent.split(".").length !== 2 ||
-    input.records.callFloorBps !== 9900 ||
+    !["alpha", "beta", "gamma"].includes(label) ||
+    input.records.callFloorBps !== (label === "alpha" ? 8000 : 9900) ||
+    (label === "beta" ? input.completed !== undefined : !input.completed ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.completed.runId) ||
+      ![input.completed.repaymentHash, input.completed.parentHash, input.completed.accountsBlockHash].every(word)) ||
     !word(input.gateHash) ||
     !/^(0|[1-9][0-9]*)$/.test(input.completedBlock) ||
     !/^[1-9][0-9]{0,29}$/.test(input.records.maxPrincipalCents)
   )
-    throw Error("Invalid completed preparation or Beta directory terms.");
+    throw Error("Invalid completed preparation or directory terms.");
   const records = { ...input.records, maxPrincipalCents: BigInt(input.records.maxPrincipalCents) };
   const init = encodeFunctionData({
     abi: resolverAbi,
@@ -199,12 +210,13 @@ export async function createBetaDirectory(
     args: [[{ account: input.lender, roleBitmap: editRoles }], recordCalls(name, input.lender, records)],
   });
   const binding = keccak256(
-    toHex(JSON.stringify([11155111, parent, owner.toLowerCase(), input.gateHash, input.completedBlock, keccak256(init)])),
+    toHex(JSON.stringify([11155111, parent, owner.toLowerCase(), input.gateHash, input.completedBlock, keccak256(init),
+      ...(input.completed ? [label, input.completed.runId, input.completed.repaymentHash, input.completed.parentHash, input.completed.accountsBlockHash] : [])])),
   );
   if (!file) {
     const manifest = findPackageJSON(import.meta.url);
     if (!manifest) throw Error("Cannot locate the ENS directory journal.");
-    file = join(dirname(manifest), ".register-overnight.beta.json");
+    file = join(dirname(manifest), ".register-overnight." + label + ".json");
   }
   const path = file,
     claim = claimWriter(dirname(path), basename(path));
@@ -276,7 +288,7 @@ export async function createBetaDirectory(
         return attempt
           ? [
               {
-                phase: step === "factory" ? ("beta-resolver" as const) : ("beta-register" as const),
+                phase: step === "factory" ? (`${label}-resolver` as const) : (`${label}-register` as const),
                 hash: attempt.hash,
                 status: verified.get(attempt.hash) ?? ("unconfirmed" as const),
               },
@@ -292,13 +304,15 @@ export async function createBetaDirectory(
     if (!previous) persist();
     const registered = await resumeRegistration(client, wallet, parent, wait, {
       fundDeficit: true,
-      existingOnly: !!state.registration || input.published,
+      existingOnly: label !== "beta" || !!state.registration || input.published,
       directory: dirname(path),
       report: (rows) => {
         parentRows = rows;
         report?.(evidence());
       },
     });
+    if (input.completed && registered.transactionHash !== input.completed.parentHash)
+      throw Error("The original parent registration differs from the admitted directory.");
     const registry = registered.subregistry,
       expiry = BigInt(registered.originalExpiry);
     const calls = {
@@ -315,7 +329,7 @@ export async function createBetaDirectory(
         data: encodeFunctionData({
           abi: registryAbi,
           functionName: "register",
-          args: ["beta", owner, zeroAddress, resolver, 0n, expiry],
+          args: [label, owner, zeroAddress, resolver, 0n, expiry],
         }),
       },
     };
@@ -374,7 +388,7 @@ export async function createBetaDirectory(
           address: registry,
           abi: registryAbi,
           functionName: "getState",
-          args: [BigInt(labelhash("beta"))],
+          args: [BigInt(labelhash(label))],
           blockNumber: head.number,
         }),
       ]);
@@ -389,7 +403,7 @@ export async function createBetaDirectory(
         head.timestamp >= expiry ||
         parentNow.state.expiry < expiry
       )
-        throw Error("Beta label is occupied, expired or outside the authorized parent.");
+        throw Error("The child label is occupied, expired or outside the authorized parent.");
       if (step === "child") await checkProxy(head.number);
       else if (await client.getCode({ address: resolver, blockNumber: head.number }))
         throw Error("Unrecorded directory resolver already exists.");
@@ -445,7 +459,7 @@ export async function createBetaDirectory(
         step === "factory"
           ? checkProxy
           : async (block) => {
-              original = await proveBeta(client, name, registry, resolver, owner, input.lender, expiry, records, block);
+              original = await proveChild(client, name, registry, resolver, owner, input.lender, expiry, records, block);
             },
         { nonce: attempt.nonce, block: attempt.block ?? undefined },
       );
@@ -474,9 +488,9 @@ export async function createBetaDirectory(
         }),
       ),
     );
-    const beta = discovery.lenders.find((row) => row.name === name);
+    const member = discovery.lenders.find((row) => row.name === name);
     if (
-      !beta ||
+      !member ||
       !original ||
       !isAddressEqual(sub, registry) ||
       !isAddressEqual(parentResolver, registered.resolver) ||
@@ -487,12 +501,12 @@ export async function createBetaDirectory(
       original.resource !== current.state.resource ||
       !isAddressEqual(current.registry, registry) ||
       !isAddressEqual(current.state.latestOwner, owner) ||
-      !isAddressEqual(beta.resolver, resolver) ||
-      !isAddressEqual(beta.account, input.lender) ||
-      beta.hederaAccountId !== records.hederaAccountId ||
-      !isAddressEqual(beta.lendingContract, records.lendingContract)
+      !isAddressEqual(member.resolver, resolver) ||
+      !isAddressEqual(member.account, input.lender) ||
+      member.hederaAccountId !== records.hederaAccountId ||
+      !isAddressEqual(member.lendingContract, records.lendingContract)
     )
-      throw Error("Current ENS discovery does not confirm Beta under the registered parent.");
+      throw Error("Current ENS discovery does not confirm the child under the registered parent.");
     await requireCanonical(client, head);
     return {
       parent,
@@ -511,3 +525,4 @@ export async function createBetaDirectory(
     rmSync(claim, { force: true });
   }
 }
+export { createDirectoryChild as createBetaDirectory };

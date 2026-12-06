@@ -3,11 +3,12 @@ import { getPublicClient } from "../repo/clients";
 import { GAS_ESTIMATE_MARGIN_PERCENT, GAS_HTS_TRANSFER, PARTITION } from "../repo/constants";
 import { withReadRetry } from "../repo/rpc";
 import { overnightRepoAbi } from "./abi";
+import { completedRemainder } from "./accounts";
 import { type AuditAttempt, evidenceJson } from "./audit";
 import { type Command, type Context, call, getLedger, put, recorded, roleAccount, transact, view } from "./ledger";
 import { createMarket } from "./market";
 import { runDeps } from "./operator";
-import { DEMO, cashPlan } from "./params";
+import { DEMO, type Role, cashPlan } from "./params";
 import { decidePolicy } from "./policy";
 import { directory } from "./public-runtime";
 import { type RunDeps, logStage, snapshot as observeDecision } from "./run";
@@ -102,6 +103,62 @@ export function sliceNetwork(client = getPublicClient()): SliceNetwork {
   };
 }
 
+export function gasFundedContext(
+  ctx: Context,
+  network: SliceNetwork,
+  fundingRoles: readonly Role[],
+  gas: () => Slice["gas"],
+): Context {
+  const operator = ctx.operator.account.address;
+  const live: Context = {
+    ...ctx,
+    beforeSign: async (address, required) => {
+      if ((await network.balance(address, (await ledger.block()).number)) < required)
+        throw Error("The signer's confirmed HBAR balance cannot cover the exact prepared transaction.");
+    },
+  };
+  const ledger = getLedger(live);
+  // Funding is a separate journaled operator send. Complete it before entering the borrower's signing lock.
+  live.beforeSend = async (id, command) => {
+    const signer = command.signer === "operator" ? operator : roleAccount(ctx, command.signer).address;
+    const needed = await network.cost(command, signer),
+      head = await ledger.block();
+    const budget = gas(),
+      prefix = id + "/gas/";
+    const prior = Object.entries(budget).filter(([k]) => k.startsWith(prefix));
+    for (const [key, intent] of prior) {
+      if (!isAddressEqual(intent.address, signer)) throw Error("Conflicting gas funding recipient.");
+      const receipt = await recorded(ctx, ledger, key);
+      if (receipt) {
+        const p = await confirmed(network, receipt.hash, operator, signer, "0x", BigInt(intent.amount));
+        if (p.block > head.number) throw Error("Funding receipt is ahead of the sampled balance.");
+      }
+    }
+    const balance = await network.balance(signer, head.number);
+    if (balance >= needed) return;
+    if (command.signer === "operator") throw Error("The operator cannot cover the transaction gas and value.");
+    if (!fundingRoles.includes(command.signer)) throw Error("Unexpected gas funding recipient.");
+    const deficit = needed - balance,
+      existing = prior.find(
+        ([key, b]) =>
+          !ctx.store.transactions[key]?.length && b.required === String(needed) && b.amount === String(deficit),
+      ),
+      key = existing?.[0] ?? prefix + prior.length;
+    const funding: Command = { kind: "fund", signer: "operator", to: signer, value: deficit };
+    if ((await network.balance(operator, head.number)) < (await network.cost(funding, operator)))
+      throw Error("The operator cannot cover the verified HBAR deficit and transfer gas.");
+    if (!existing)
+      put(ctx, () => {
+        budget[key] = { address: signer, required: String(needed), amount: String(deficit) };
+      });
+    const r = await transact(ctx, ledger, key, funding);
+    const p = await confirmed(network, r.hash, operator, signer, "0x", deficit);
+    if ((await network.balance(signer, p.block)) < needed) throw Error("The funded balance cannot cover this step.");
+    await unchanged(network, p);
+  };
+  return live;
+}
+
 function belongs(id: string, runId: string) {
   return id.startsWith(runId + "/") || id.startsWith("market/decision/agent/" + encodeURIComponent(runId + "/"));
 }
@@ -157,6 +214,7 @@ export type SliceEvidence = {
   hcsError?: string;
 };
 type Options = {
+  completedOnly?: true;
   deps?: Pick<RunDeps, "offers" | "audit" | "plan" | "state">;
   network?: SliceNetwork;
   report?: (e: SliceEvidence) => void;
@@ -182,47 +240,8 @@ export async function executeSlice(
   const name = "beta." + parent,
     cash = ctx.desk.token.address,
     bill = ctx.desk.bill.address;
-  const live: Context = {
-    ...ctx,
-    beforeSign: async (address, required) => {
-      if ((await network.balance(address, (await ledger.block()).number)) < required)
-        throw Error("The signer's confirmed HBAR balance cannot cover the exact prepared transaction.");
-    },
-  };
-  const ledger = getLedger(live);
-  // Funding is a separate journaled operator send. Complete it before entering the borrower's signing lock.
-  live.beforeSend = async (id, command) => {
-    const signer = command.signer === "operator" ? operator : roleAccount(ctx, command.signer).address;
-    const needed = await network.cost(command, signer),
-      head = await ledger.block();
-    const budget = ctx.store.slice!.gas,
-      prefix = id + "/gas/";
-    const prior = Object.entries(budget).filter(([k]) => k.startsWith(prefix));
-    for (const [key, intent] of prior) {
-      if (!isAddressEqual(intent.address, signer)) throw Error("Conflicting gas funding recipient.");
-      const receipt = await recorded(ctx, ledger, key);
-      if (receipt) {
-        const p = await confirmed(network, receipt.hash, operator, signer, "0x", BigInt(intent.amount));
-        if (p.block > head.number) throw Error("Funding receipt is ahead of the sampled balance.");
-      }
-    }
-    const balance = await network.balance(signer, head.number);
-    if (balance >= needed) return;
-    if (command.signer === "operator") throw Error("The operator cannot cover the transaction gas and value.");
-    if (command.signer !== "agent" && command.signer !== "beta") throw Error("Unexpected slice funding recipient.");
-    const deficit = needed - balance,
-      key = prefix + prior.length;
-    const funding: Command = { kind: "fund", signer: "operator", to: signer, value: deficit };
-    if ((await network.balance(operator, head.number)) < (await network.cost(funding, operator)))
-      throw Error("The operator cannot cover the verified HBAR deficit and transfer gas.");
-    put(ctx, () => {
-      budget[key] = { address: signer, required: String(needed), amount: String(deficit) };
-    });
-    const r = await transact(ctx, ledger, key, funding);
-    const p = await confirmed(network, r.hash, operator, signer, "0x", deficit);
-    if ((await network.balance(signer, p.block)) < needed) throw Error("The funded balance cannot cover this step.");
-    await unchanged(network, p);
-  };
+  const live = gasFundedContext(ctx, network, ["agent", "beta"], () => ctx.store.slice!.gas),
+    ledger = getLedger(live);
   const deps = options.deps ? { ...options.deps, market: createMarket(live) } : runDeps(live),
     state = deps.state;
   if (!state || !deps.audit.evidence || !deps.audit.reconcileEvidence)
@@ -237,6 +256,47 @@ export async function executeSlice(
   let slice = (abandonId && archives[abandonId]?.slice) || ctx.store.slice;
   const snapshot = state.read(),
     previous = snapshot.scenario;
+  if (options.completedOnly) {
+    const stage = ctx.store.remainder;
+    const original =
+      previous?.id === slice?.id &&
+      previous?.kind === "slice" &&
+      previous.cli &&
+      previous.start === slice?.start &&
+      !previous.disposition;
+    const closed = stage?.directory ? completedRemainder(ctx) : false;
+    const historical =
+      previous?.id !== slice?.id &&
+      closed &&
+      stage &&
+      slice?.terminal &&
+      stage.runId === slice.id &&
+      stage.parent === parent &&
+      stage.market === slice.market &&
+      stage.repaymentHash === slice.terminal?.hash &&
+      stage.repaymentBlock === slice.terminal.block &&
+      stage.repaymentBlockHash === slice.terminal.blockHash;
+    if (
+      !slice?.terminal ||
+      !slice.anchor ||
+      abandonId !== undefined ||
+      !previous?.done ||
+      (!!stage?.directory && !closed) ||
+      (!original && !historical) ||
+      archives[slice.id] ||
+      snapshot.active ||
+      snapshot.activeStep ||
+      snapshot.guardianActive ||
+      Object.values(snapshot.jobs).some(j => !j.done) ||
+      Object.values(snapshot.steps).some(s => !s.done) ||
+      Object.values(snapshot.requests).some(r => !r.complete)
+    )
+      throw Error("A completed repaid slice and an idle operator are required.");
+    if (!closed) {
+      if (!deps.audit.assertIdle) throw Error("Lender setup requires an idle HCS journal.");
+      deps.audit.assertIdle("");
+    }
+  }
   const knownAnchor = (intent: Slice, key: string, attempts: Store["transactions"][string]) =>
     key === intent.id + "/feed-anchor" &&
     !!intent.anchor &&

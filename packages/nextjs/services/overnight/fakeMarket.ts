@@ -18,6 +18,7 @@ import {
   alphaNotice,
   betaNotice,
   calmNotice,
+  gammaNotice,
   lenderParams,
   lenders,
 } from "./params";
@@ -114,7 +115,7 @@ export class FakeMarket implements MarketPort {
           ? betaNotice
           : l === "alpha"
             ? calmNotice
-            : "Accepting Treasury bill collateral on unchanged terms.";
+            : gammaNotice;
       return {
         name,
         resolvedLender: wallet[l],

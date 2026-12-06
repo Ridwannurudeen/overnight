@@ -667,6 +667,102 @@ test("a slice anchor, lost HTS inflow acknowledgement and HCS outage replay thro
     sent = f.names().slice(),
     audited = hcs.rows.length;
   audit.evidence = inspect;
+  const completedOnly = () => executeSlice(f.ctx, { completedOnly: true, deps, network });
+  const originalFlush = audit.flush;
+  audit.flush = async () => assert.fail("Completed-only admission drained HCS or resumed a financial run.");
+  state.update(s => {
+    s.scenario!.done = false;
+  });
+  await assert.rejects(completedOnly(), /completed.*slice|repayment/i);
+  assert.equal(state.read().scenario!.done, false);
+  state.update(s => {
+    s.scenario!.done = true;
+    s.active = "foreign-in-flight";
+  });
+  await assert.rejects(completedOnly(), /completed.*slice|active/i);
+  state.update(s => {
+    s.active = null;
+  });
+  assert.deepEqual((await completedOnly()).terminal, result.terminal);
+  const { digest } = await import("./audit-wire");
+  hcs.down(true);
+  await assert.rejects(
+    audit.write(
+      {
+        v: 1,
+        at: "2026-12-05T00:00:00.000Z",
+        actor: "bot",
+        event: "decision",
+        action: "wait",
+        reason: "fixture",
+        verdicts: [],
+        inputs: { cash: "0", due: "0", price8: "0", freeBills: "0", loanId: null },
+        tx: [],
+        sha256: digest("{}"),
+      },
+      {},
+      "foreign/pending",
+    ),
+    /HCS/,
+  );
+  hcs.down(false);
+  assert.throws(() => audit.assertIdle!(""), /pending HCS/i);
+  await assert.rejects(completedOnly(), /pending HCS/i);
+  assert.deepEqual(f.names(), sent);
+  assert.equal(hcs.rows.length, audited);
+  const originalScenario = structuredClone(state.read().scenario!);
+  state.update(s => {
+    s.scenario = { ...originalScenario, id: randomUUID(), kind: "trap", done: true };
+  });
+  await assert.rejects(completedOnly(), /completed.*slice/);
+  const priorBlock = { number: result.terminal.block, hash: result.terminal.blockHash };
+  f.ctx.store.remainder = {
+    v: 1,
+    runId: result.runId,
+    repaymentHash: result.terminal.hash,
+    repaymentBlock: result.terminal.block,
+    repaymentBlockHash: result.terminal.blockHash,
+    market: result.market,
+    parent: f.ctx.store.parent!,
+    parentHash: hash(100),
+    gas: {},
+    directory: {
+      hedera: priorBlock,
+      sepolia: priorBlock,
+      children: { alpha: hash(101), beta: hash(102), gamma: hash(103) },
+    },
+  };
+  await assert.rejects(completedOnly(), /completed.*slice/);
+  const stage = f.ctx.store.remainder;
+  stage.accountsBlock = priorBlock;
+  stage.associations = {
+    alpha: { ...priorBlock, associated: true },
+    gamma: { ...priorBlock, associated: false },
+    bot: { ...priorBlock, associated: false },
+  };
+  const { remainingCommands } = await import("./accounts");
+  stage.receiptIds = [...remainingCommands(f.ctx, { alpha: true, gamma: false, bot: false }).keys()].map((phase, i) => {
+    const h = hash(i + 130);
+    f.ctx.store.transactions[phase] = [{ hash: h, state: "success" }];
+    return { phase, hash: h, status: "success" };
+  });
+  stage.funding = { binding: hash(120), payments: {} };
+  const { evmAddress } = await import("./store");
+  for (const role of ["alpha", "beta", "gamma"] as const)
+    stage.funding.payments[role] = {
+      address: evmAddress.parse(f.address(role)),
+      block: priorBlock,
+      balance: "5000000000000000",
+      value: "0",
+      attempt: null,
+    };
+  assert.deepEqual((await completedOnly()).terminal, result.terminal);
+  for (const r of stage.receiptIds) delete f.ctx.store.transactions[r.phase];
+  state.update(s => {
+    s.scenario = originalScenario;
+  });
+  delete f.ctx.store.remainder;
+  audit.flush = originalFlush;
   assert.deepEqual(sent, afterRepay);
   assert.deepEqual(sent, [
     "setMaturityTimestamp",
@@ -1520,6 +1616,7 @@ test("market deployment and selected accounts resume without duplicate funding, 
   const { ensureAccounts } = await import("./accounts");
   const { deployMarket } = await import("./market");
   const f = await fixture();
+  f.ledger.entity = async (kind, address) => (kind === "contracts" ? "0.0.101" : "0.0." + BigInt(address));
   f.ctx.store.accounts = [];
   f.ctx.store.market = null;
   assert.equal((await deployMarket(f.ctx)).address, marketAddress);
@@ -1541,6 +1638,225 @@ test("market deployment and selected accounts resume without duplicate funding, 
   const deploy = f.commands.find(c => c.kind === "deploy");
   assert(deploy?.kind === "deploy");
   assert.deepEqual(deploy.args, [bill, addr(15), cash, feed, 60n, 600n, 60n, 60n]);
+  const { verifyRemainingAccounts } = await import("./accounts");
+  const { verifyKnownAccounts } = await import("./accounts");
+  const invalid = await fixture(),
+    bad = invalid.ctx.store.accounts.find(a => a.role === "gamma")!,
+    before = bad.address;
+  bad.address = addr(51);
+  await assert.rejects(ensureAccounts(invalid.ctx, ["alpha", "gamma", "bot"]), /signer/);
+  assert.equal(invalid.commands.length, 0);
+  bad.address = before;
+  bad.accountId = "0.0.77";
+  await assert.rejects(
+    verifyKnownAccounts(invalid.ctx, ["alpha", "gamma", "bot"], async () => ({
+      account: "0.0.78",
+      evm_address: before,
+    })),
+    /Mirror identity/,
+  );
+  assert.equal(invalid.commands.length, 0);
+  await ensureAccounts(f.ctx, ["alpha", "gamma", "bot"]);
+  const prepared = f.commands.length,
+    ac = (r: Role) => f.ctx.store.accounts.find(a => a.role === r)!;
+  assert.equal(f.names().filter(n => n === "fund").length, 6);
+  assert.equal(f.names().filter(n => n === "setLenderAllowed").length, 6);
+  await ensureAccounts(f.ctx, ["alpha", "gamma", "bot"]);
+  assert.equal(f.commands.length, prepared);
+  const allow = new Set<string>();
+  const listed = f.ctx.store.accounts;
+  for (const [i, a] of listed.entries()) a.accountId = "0.0." + (100 + i);
+  let wrong = false;
+  const mirror = async (address: Address) => ({
+    account: listed.find(a => a.address === address)!.accountId,
+    evm_address: wrong ? zeroAddress : address,
+  });
+  f.ledger.read = async (to, _abi, name, args, block) => {
+    assert.equal(block, 125n);
+    if (name === "isInControlList" || name === "isAssociated") return true;
+    if (name === "balanceOf") return args?.[0] === ac("bot").address ? (to === bill ? 11n : 10_000n) : 2_000_000n;
+    if (name === "outstandingPrincipal") return 0n;
+    if (name === "lenderTerms") return args?.[0] === ac("gamma").address ? [600n, 9500n, true] : [200n, 9900n, true];
+    if (name === "mandates") return [ac("guardian").address, 2_000_000n, 1000n, 1_000_000n];
+    if (name === "lenderAllowed") {
+      allow.add(args!.join("/"));
+      return true;
+    }
+    throw Error("Unexpected getter " + name);
+  };
+  await verifyRemainingAccounts(f.ctx, 125n, mirror);
+  assert.equal(allow.size, 6);
+  wrong = true;
+  await assert.rejects(verifyRemainingAccounts(f.ctx, 125n, mirror), /Mirror identity/);
+  const { remainingHistory } = await import("../../scripts/remainder");
+  const { encodeFunctionData } = await import("viem");
+  const net = {
+    proof: async (h: Hex) => {
+      const cmd = f.commands[Number(BigInt(h)) - 1];
+      assert(cmd && cmd.kind !== "deploy");
+      return {
+        hash: h,
+        from: cmd.signer === "operator" ? f.ctx.operator.account.address : ac(cmd.signer).address,
+        to: cmd.to,
+        data:
+          cmd.kind === "call"
+            ? encodeFunctionData({ abi: cmd.abi, functionName: cmd.functionName, args: cmd.args })
+            : ("0x" as const),
+        value: cmd.kind === "fund" ? cmd.value : 0n,
+        status: (await f.ledger.receipt(h)).status as "success" | "reverted",
+        block: 110n,
+        blockHash: hash(110),
+      };
+    },
+    canonical: async (n: bigint, h: Hex) => h === hash(Number(n)),
+  };
+  const associations = { alpha: false, gamma: false, bot: false },
+    inventory = () => remainingHistory(f.ctx, net, 125n, associations);
+  f.ctx.store.remainder = {
+    v: 1,
+    runId: randomUUID(),
+    repaymentHash: hash(900),
+    repaymentBlock: "99",
+    repaymentBlockHash: hash(99),
+    market: marketAddress,
+    parent: "lenders.eth",
+    parentHash: hash(910),
+    gas: {},
+  };
+  const oldNet = { ...net, proof: async (h: Hex) => ({ ...(await net.proof(h)), block: 98n, blockHash: hash(98) }) };
+  await assert.rejects(remainingHistory(f.ctx, oldNet, 125n, associations), /evidence|receipt/);
+  assert((await remainingHistory(f.ctx, oldNet)).every(r => r.status === "unconfirmed"));
+  const stage = f.ctx.store.remainder;
+  stage.accountsBlock = { number: "109", hash: hash(109) };
+  assert((await remainingHistory(f.ctx, net)).every(r => r.status === "unconfirmed"));
+  delete stage.accountsBlock;
+  stage.associations = { alpha: { number: "110", hash: hash(110), associated: true } };
+  assert.equal(
+    (await remainingHistory(f.ctx, net)).find(r => r.phase === "setup/alpha/associate")?.status,
+    "unconfirmed",
+  );
+  delete stage.associations;
+  assert((await inventory()).some(r => r.phase === "setup/alpha/mint"));
+  const mint = f.ctx.store.transactions["setup/alpha/mint"];
+  delete f.ctx.store.transactions["setup/alpha/mint"];
+  await assert.rejects(inventory(), /required|inventory/);
+  f.ctx.store.transactions["setup/alpha/mint"] = [
+    { hash: f.ctx.store.transactions["setup/beta/mint"][0].hash, state: "success" },
+  ];
+  let mistaken: string | undefined;
+  await assert.rejects(
+    remainingHistory(f.ctx, net, 125n, associations, rows => {
+      mistaken = rows.find(r => r.phase === "setup/alpha/mint")?.status;
+    }),
+    /evidence|intent/,
+  );
+  assert.equal(mistaken, "unconfirmed");
+  f.ctx.store.transactions["setup/alpha/mint"] = mint;
+  await assert.rejects(remainingHistory(f.ctx, net, 109n, associations), /evidence|block/);
+  const associated = f.ctx.store.transactions["setup/alpha/associate"];
+  delete f.ctx.store.transactions["setup/alpha/associate"];
+  await assert.rejects(inventory(), /required|inventory/);
+  await remainingHistory(f.ctx, net, 125n, { ...associations, alpha: true });
+  f.ctx.store.transactions["setup/alpha/associate"] = associated;
+  const { gasFundedContext } = await import("./slice");
+  const phase = "setup/gamma/terms",
+    budget = f.ctx.store.remainder.gas,
+    who = ac("gamma").address;
+  const gasNetwork = {
+    ...net,
+    balance: async (a: Address, b: bigint) => (a === who && b !== 110n ? 0n : 1000n),
+    cost: async () => 100n,
+  };
+  budget[phase + "/gas/0"] = { address: who, required: "100", amount: "100" };
+  const command = f.commands.find(c => c.kind === "call" && c.functionName === "publishTerms" && c.signer === "gamma")!;
+  await gasFundedContext(f.ctx, gasNetwork, ["gamma"], () => budget).beforeSend!(phase, command);
+  assert.deepEqual(Object.keys(budget), [phase + "/gas/0"]);
+  const firstGas = f.ctx.store.transactions[phase + "/gas/0"][0];
+  firstGas.state = "reverted";
+  const gasProof = async (h: Hex) => ({
+    ...(await net.proof(h)),
+    status: h === firstGas.hash ? ("reverted" as const) : ("success" as const),
+  });
+  await gasFundedContext(f.ctx, { ...gasNetwork, proof: gasProof }, ["gamma"], () => budget).beforeSend!(
+    phase,
+    command,
+  );
+  const rows = await remainingHistory(f.ctx, { ...net, proof: gasProof }, 125n, associations);
+  assert.deepEqual(
+    rows.filter(r => r.phase.startsWith(phase + "/gas/")).map(r => r.status),
+    ["reverted", "success"],
+  );
+});
+
+test("overlapping role signers, numeric IDs and duplicate roles stop before account funding", async () => {
+  const { ensureAccounts } = await import("./accounts");
+  for (const kind of ["address", "numeric ID", "role"]) {
+    const f = await fixture(),
+      beta = f.ctx.store.accounts.find(a => a.role === "beta")!,
+      alpha = f.ctx.store.accounts.find(a => a.role === "alpha")!;
+    if (kind === "address") Object.assign(alpha, { address: beta.address, key: beta.key });
+    if (kind === "numeric ID") alpha.accountId = beta.accountId = "0.0.321";
+    if (kind === "role") f.ctx.store.accounts.push({ ...alpha });
+    f.ctx.beforeSend = async () => assert.fail("Account setup attempted a payment");
+    await assert.rejects(ensureAccounts(f.ctx, ["alpha", "gamma", "bot"]), /overlap/i);
+    assert.equal(f.commands.length, 0);
+  }
+});
+
+test("the optional association uses the role's own canonical funding block within the admitted setup", async () => {
+  const { readOriginalAssociation } = await import("../../scripts/remainder");
+  const f = await fixture(),
+    address = f.address("alpha"),
+    h = hash(81);
+  f.ctx.store.remainder = {
+    v: 1,
+    runId: randomUUID(),
+    repaymentHash: hash(900),
+    repaymentBlock: "99",
+    repaymentBlockHash: hash(99),
+    market: marketAddress,
+    parent: "lenders.eth",
+    parentHash: hash(910),
+    gas: {},
+  };
+  f.ctx.store.transactions["setup/alpha/fund"] = [{ hash: h, state: "success" }];
+  const stage = f.ctx.store.remainder,
+    reads: bigint[] = [];
+  f.ledger.read = async (_to, _abi, _name, _args, block) => {
+    reads.push(block!);
+    return block === 110n;
+  };
+  const proof = {
+    hash: h,
+    status: "success" as const,
+    from: f.ctx.operator.account.address,
+    to: address,
+    data: "0x" as const,
+    value: DEMO.accountFundingWei,
+    block: 110n,
+    blockHash: hash(110),
+  };
+  const net = {
+    proof: async () => proof,
+    canonical: async (n: bigint, h: Hex) => h === hash(Number(n)),
+    head: async (n = 124n) => ({ number: n, hash: hash(Number(n)), timestamp: 1000n }),
+    balance: async () => 0n,
+    cost: async () => 0n,
+  };
+  const check = () => readOriginalAssociation(f.ctx, net, "alpha", address, "fund");
+  assert.equal(await check(), true);
+  assert.deepEqual(reads, [110n]);
+  assert.deepEqual(stage.associations?.alpha, { number: "110", hash: hash(110), associated: true });
+  for (const n of [98, 111, 126]) {
+    stage.associations!.alpha = { number: String(n), hash: hash(n), associated: false };
+    await assert.rejects(check(), /association|funding/i);
+  }
+  stage.associations!.alpha = { number: "110", hash: hash(110), associated: true };
+  stage.accountsBlock = { number: "109", hash: hash(109) };
+  await assert.rejects(check(), /association|funding/i);
+  delete stage.accountsBlock;
+  proof.to = f.address("beta");
+  await assert.rejects(check(), /association|funding/i);
 });
 
 test("the signing hook durably saves exactly the hash of the returned bytes before the sender sees them", async () => {
