@@ -28,7 +28,7 @@ without a new submission or unrelated queue drain. Review exact frozen hashes.
 After Windows blocked the native Anvil executable, the owner explicitly
 requested the installed official Anvil 1.7.1 in Ubuntu-24.04 under user hands.
 Review the additional opt-in test launcher: Windows plus ANVIL_WSL=1 selects
-`wsl.exe -d Ubuntu-24.04 -u hands -- /home/hands/.foundry/bin/anvil`, followed
+`wsl.exe -d <distro> -- anvil`, followed
 by exactly the existing arguments. Other modes keep existing behavior. Preserve
 the 300-second deadline, assertions and PID-scoped cleanup. Root must separately
 verify guest process exit. Do not change Windows policy or use the VPS for tests.

@@ -27,10 +27,10 @@ From this package in PowerShell, the same isolation can be reproduced as follows
 New-Item -ItemType Directory -Path '.forge-run' -ErrorAction Stop | Out-Null
 Set-Content -LiteralPath '.forge-run/foundry.toml' -Value '[profile.default]' -Encoding ascii
 Push-Location '.forge-run'
-& 'C:/Users/gudma/.foundry/bin/forge.exe' test --root '..' --offline --summary
-& 'C:/Users/gudma/.foundry/bin/forge.exe' build --root '..' --offline --sizes
+& "$HOME/.foundry/bin/forge.exe" test --root '..' --offline --summary
+& "$HOME/.foundry/bin/forge.exe" build --root '..' --offline --sizes
 # The preceding full size command reports the oversized fork emulators.
-& 'C:/Users/gudma/.foundry/bin/forge.exe' build --root '..' --offline --sizes --skip test --skip script
+& "$HOME/.foundry/bin/forge.exe" build --root '..' --offline --sizes --skip test --skip script
 Pop-Location
 Remove-Item -LiteralPath '.forge-run/foundry.toml'
 Remove-Item -LiteralPath '.forge-run'

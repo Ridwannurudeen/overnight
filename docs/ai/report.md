@@ -1346,7 +1346,7 @@ sign-in/security-check handoff remains separate and pending.
 
 The owner instructed using their installed official, checksum-verified Linux
 Anvil in WSL, without changing Windows security or putting tests on the VPS.
-Root verified Anvil1.7.1 at `/home/hands/.foundry/bin/anvil`, Ubuntu-24.04,
+Root verified Anvil1.7.1 inside WSL, Ubuntu-24.04,
 user `hands`; its local binary SHA-256 is
 `10c1c727d6c1de973aeb160e59875b9a9a23464d6e74149ee8abb30b3500311b`.
 The opt-in Windows `ANVIL_WSL=1` branch launches the exact requested command

@@ -43,7 +43,7 @@ Design:
 Deployed bytecode must stay under the 24,576 byte limit.
 
 ## Testing
-Forge is at `C:/Users/gudma/.foundry/bin/forge.exe`. Reuse the existing mocks. Cover every refusal, the
+Forge is at `~/.foundry/bin/forge`. Reuse the existing mocks. Cover every refusal, the
 margin call before and after its effective time, the floor, mandate caps and revocation, and the trap
 scenario end to end. Run the whole suite and `forge build --sizes`.
 

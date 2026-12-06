@@ -23,6 +23,11 @@ node_modules
 dist
 
 .env
+.env.*
+!.env.example
+*.pem
+.desk.json
+.desk.json.*
 
 # local forge run folders
 .forge-run/
@@ -33,6 +38,6 @@ dist
 
 # demo state and registration checkpoints (they hold keys or secrets)
 .overnight*.json
-.overnight*.json.tmp-*
-.desk.json.tmp-*
+.overnight*.json.*
 .register-*.json
+.register-*.json.*

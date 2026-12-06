@@ -59,7 +59,7 @@ npm.cmd --prefix packages/ens test
 
 On this Windows host, set command-scoped `ANVIL_WSL=1` for the ENS suite. The
 owner installed and verified Anvil 1.7.1 at
-`/home/hands/.foundry/bin/anvil` in Ubuntu-24.04, user `hands`. The opt-in launcher
+`~/.foundry/bin/anvil` inside the WSL distro. The opt-in launcher
 preserves the same fork arguments and cleanup; native/default behavior remains
 available elsewhere. Verify no guest Anvil remains after the suite. Windows
 security stays unchanged, and the VPS is not used for these tests.

@@ -32,7 +32,7 @@ Build the ENS side in this folder (`packages/ens/`). Write nothing outside it.
    rejected names with reasons out.
 
 ## Testing
-Prove everything on a local fork of Sepolia (anvil is at `C:/Users/gudma/.foundry/bin/anvil.exe`) with
+Prove everything on a local fork of Sepolia (anvil is at `~/.foundry/bin/anvil`) with
 fork-funded accounts. Do not broadcast to any real network. Stop any process you start by its PID,
 never by image name. Write automated tests and run them.
 
