@@ -8,6 +8,7 @@ import {
   groupRuns,
   isBorrow,
   isoSeconds,
+  isoTime,
   money,
   percent,
   quietSequences,
@@ -213,7 +214,7 @@ function Row({
             <span className="min-w-0 text-sm font-medium text-ov-t1">{title(r)}</span>
           </div>
           <time
-            dateTime={new Date(Number(r.consensusAt) * 1000).toISOString()}
+            dateTime={isoTime(r.consensusAt)}
             title={"HCS consensus " + shortMoment(r.consensusAt)}
             className="shrink-0 font-mono text-xs text-ov-t3 tabular-nums"
           >

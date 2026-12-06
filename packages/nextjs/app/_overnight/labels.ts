@@ -358,9 +358,14 @@ export function actionText(action: string) {
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (n: number) => String(n).padStart(2, "0");
+const validMs = (ms: number) => Number.isFinite(ms) && Math.abs(ms) <= 8640000000000000;
+export function isoTime(seconds: string) {
+  const ms = Number(seconds) * 1000;
+  return validMs(ms) ? new Date(ms).toISOString() : undefined;
+}
 export function shortMoment(seconds: string, withSeconds = true) {
   const ms = Number(seconds) * 1000;
-  if (!Number.isFinite(ms) || Math.abs(ms) > 8640000000000000) return "Time unavailable";
+  if (!validMs(ms)) return "Time unavailable";
   const d = new Date(ms);
   const time = pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + (withSeconds ? ":" + pad(d.getUTCSeconds()) : "");
   return months[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + time + " UTC";
