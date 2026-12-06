@@ -1,4 +1,5 @@
 import { GATE_FILE } from "../services/overnight/gate";
+import { deploymentArtifact } from "../services/overnight/ledger";
 import {
   EXIT,
   STOP_FILE,
@@ -21,7 +22,7 @@ import { parseArgs } from "node:util";
 // journals. After that it serves visitor requests unattended within its caps. It never prints keys,
 // journals or environment values, and it only talks to the web app over loopback.
 const weibar = (hbar: string) => {
-  if (!/^\d{1,9}(\.\d{1,8})?$/.test(hbar)) throw Error("Balance floors are HBAR amounts with up to 8 decimals.");
+  if (!/^\d{1,9}(\.\d{1,8})?$/.test(hbar)) refuse("Balance floors are HBAR amounts with up to 8 decimals.");
   const [whole, fraction = ""] = hbar.split(".");
   return (BigInt(whole) * 100_000_000n + BigInt(fraction.padEnd(8, "0"))) * 10_000_000_000n;
 };
@@ -36,7 +37,7 @@ async function main() {
       web: { type: "string", default: "http://127.0.0.1:3076" },
       "daily-max": { type: "string", default: "12" },
       "min-operator-hbar": { type: "string", default: "25" },
-      "min-agent-hbar": { type: "string", default: "2" },
+      "min-agent-hbar": { type: "string", default: "5" },
       "poll-seconds": { type: "string", default: "5" },
     },
   });
@@ -56,8 +57,18 @@ async function main() {
     console.log("STOP file present. The worker exits without claiming.");
     return EXIT.stopped;
   }
+  for (const name of ["HEDERA_OPERATOR_ID", "HEDERA_OPERATOR_KEY"])
+    if (!process.env[name]?.trim()) refuse("Set " + name + " in the worker's protected environment file.");
   for (const file of [".overnight.json", ".desk.json", GATE_FILE, RUN_FILE])
     if (!existsSync(file)) refuse("Start the worker from its state directory, which holds the signing journals.");
+  try {
+    deploymentArtifact("feed");
+    deploymentArtifact("market");
+  } catch {
+    refuse(
+      "The verified Foundry deployment artifacts are missing or differ from their pins. Copy packages/foundry/out from the signing computer into the state directory.",
+    );
+  }
   const release = acquireLock(WORKER_LOCK);
   if (!release) refuse("Another worker holds this state directory, or its lock is unreadable.");
   let stopping = false;
@@ -71,7 +82,11 @@ async function main() {
     }
     const outcome = await runWorker({
       api: workerApi(values.web, token),
-      run: report => runLiveSlice(true, { gateFile: resolve(GATE_FILE) }, report),
+      async run(report) {
+        const result = await runLiveSlice(true, { gateFile: resolve(GATE_FILE) }, report);
+        if ("status" in result) throw Error("The slice returned an explicit closure instead of a repaid run.");
+        return result;
+      },
       idle,
       async funds() {
         const agent = readPublicStore()?.accounts.find(a => a.role === "agent");

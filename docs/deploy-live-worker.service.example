@@ -1,0 +1,49 @@
+# Overnight live run worker. packages/nextjs/scripts/live-worker-install.sh installs
+# this file as /etc/systemd/system/overnight-live-worker.service and never enables or
+# starts it. The owner enables it once, after he has moved the signing journals and
+# filled in worker.env himself (docs/deploy.md, "Live run lane").
+#
+# The worker opens no listening port. It calls the web app on 127.0.0.1:3076 and the
+# public Hedera and Sepolia endpoints. Exit code 3 means it refused to start and 4
+# means it halted for the owner; systemd restarts it only after an unexpected crash.
+[Unit]
+Description=Overnight live run worker
+After=network-online.target overnight.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=overnight-worker
+Group=overnight-worker
+# Read access to the root-owned release, the same group read the web service uses.
+# /opt/overnight/state stays mode 0700, so this grants nothing in the web state.
+SupplementaryGroups=overnight
+WorkingDirectory=/var/lib/overnight-worker
+EnvironmentFile=/var/lib/overnight-worker/worker.env
+Environment=NODE_ENV=production
+Environment=TSX_TSCONFIG_PATH=/opt/overnight/current/packages/nextjs/tsconfig.json
+Environment=SEPOLIA_RPC_URL=https://rpc.sepolia.ethpandaops.io
+ExecStart=/usr/bin/node --import file:///opt/overnight/current/packages/nextjs/node_modules/tsx/dist/loader.mjs /opt/overnight/current/packages/nextjs/scripts/live-worker.ts --broadcast --daily-max 12 --min-operator-hbar 25 --min-agent-hbar 5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/overnight-worker
+PrivateTmp=true
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+# AF_UNIX stays allowed: the signing gate lease is an abstract Unix socket.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=3 4
+# A slice takes about four minutes. SIGTERM lets the current run finish first.
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

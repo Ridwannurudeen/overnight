@@ -262,13 +262,13 @@ test("worker routes need loopback headers and the exact bearer token; public req
   assert.equal((await post({})).status, 401);
   assert.equal((await post({ authorization: "Bearer " + TOKEN.slice(0, -1) + "y" })).status, 401);
   assert.equal((await post({ authorization: TOKEN })).status, 401);
-  for (const publicHeaders of [
+  const publicHeaders: Record<string, string>[] = [
     { "x-real-ip": "203.0.113.1" },
     { "x-forwarded-for": "203.0.113.1" },
     { forwarded: "for=203.0.113.1" },
     { host: "overnight.gudman.xyz" },
-  ])
-    assert.equal((await post({ ...bearer, ...publicHeaders })).status, 404);
+  ];
+  for (const headers of publicHeaders) assert.equal((await post({ ...bearer, ...headers })).status, 404);
   const ok = await post({ ...bearer, "x-forwarded-for": "127.0.0.1" });
   assert.equal(ok.status, 200);
   assert.deepEqual(await ok.json(), { lane: "on", request: null });
