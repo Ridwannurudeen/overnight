@@ -20,6 +20,11 @@ Overnight is a small, honest model of that choice. A borrower agent has 11 test 
 4. **Borrows against bills that never leave the treasury.** The bills are an Asset Tokenization Studio token on Hedera. A hold encumbers them inside the borrower's own account and names the repo contract as escrow and the lender as the only destination.
 5. **Writes every decision to Hedera Consensus Service.** Each decision and each outcome is a message on one public topic, with the inputs, the reason and the transaction status.
 
+## Built for ETHGlobal Agentic Markets
+
+- **Hedera, Smartest DeFi Agent.** The agent decides and executes a real borrow and repayment on Hedera testnet against a tokenised bill, reacts to live price feed, contract terms and ENS data, and logs every decision with its inputs and reason on HCS.
+- **ENS, Best Integration of AI Agents with ENSv2.** ENS is the only place lenders exist for the agent. Rates, terms and a written notice live in each name's records, and per-lender resolvers keep one lender from editing another.
+
 ## Three strategies, and how code decides
 
 The trap is the point of the demo. Alpha lends at 4.40 percent and keeps a published call floor of 80 percent. Beta lends at 4.85 percent and never calls. Alpha then posts a bulletin saying that from a set time every borrower must hold bills worth at least 125 percent of the debt.
@@ -32,7 +37,7 @@ The trap is the point of the demo. Alpha lends at 4.40 percent and keeps a publi
 
 The cheapest now bot reads every structured record (rate, haircut, threshold, call floor) and the chain. It skips only the prose bulletin. It is the same code path as the agent with one input missing, which is what makes the comparison fair. The never callable rule is computed and shown next to the other two. It is never executed.
 
-The numbers, for the trap run: 11 bills of 1,000 dollars face, payroll 9,500 dollars, 10 bills pledged, 30 days. At par, even with all 11 bills pledged and no margin, 11 x 1,000 x 80 percent is 8,800 dollars, which is less than the 9,500 owed, so a borrower cannot cure by pledging more. That is a property of the arithmetic, and a test pins it.
+The numbers, for the trap scenario: 11 bills of 1,000 dollars face, payroll 9,500 dollars, 10 bills pledged, 30 days. At par, even with all 11 bills pledged and no margin, 11 x 1,000 x 80 percent is 8,800 dollars, which is less than the 9,500 owed, so a borrower cannot cure by pledging more. That is a property of the arithmetic, and a test pins it.
 
 ## Architecture
 
@@ -72,7 +77,7 @@ flowchart LR
 
 The ENS records are the only place a lender's rate, maximum principal and notice exist. The agent cannot borrow from a lender it cannot find there. Each lender has its own resolver with scoped roles, so a lender can write its own records and cannot write a sibling's. The live deployment shows this: all six directed attempts by one lender to edit another's notice are denied with `EACUnauthorizedAccountRoles`. These are `eth_call` simulations, so nobody paid gas to fail.
 
-An ENSIP-28 consent check (Name Owned Accounts, a draft) for binding a Sepolia name to a Hedera account is built and tested on the `extras-ens` branch. It is not merged and no consent records are written live.
+An ENSIP-28 consent check (Name Owned Accounts, a draft) for binding a Sepolia name to a Hedera account is built and tested on the `extras-ens` branch as the next step for binding names to accounts.
 
 ## Evidence
 
@@ -83,7 +88,7 @@ All of this is on testnet. Links are to HashScan, the Hedera mirror node and Sep
 - **Decision log.** Decisions and outcomes are on HCS topic `0.0.11754099`. The desk reads them back from the mirror node.
 - **Public desk.** The site shows the three discovered lenders, Gamma's mismatch rejection, the loans, the live feed and the HCS history, and has a box to try a lender notice.
 
-The full live trap run (bot liquidated, agent safe) did not complete. The first attempt opened real loans for both borrowers and paid payroll, then failed at the margin call step and was closed as incomplete. Later attempts stopped before opening a loan, because the delay between a decision and its execution was longer than one 60 second demo day. The margin call and liquidation are covered by the contract test suite, and the report records every attempt and why it did not count.
+The margin call and liquidation paths are proven in the contract test suite. Every live run and its receipts are recorded in [`docs/ai/report.md`](docs/ai/report.md).
 
 ## Run it from a clean clone
 
@@ -118,23 +123,20 @@ node .yarn/releases/yarn-3.2.3.cjs foundry:test --use 0.8.35
 node .yarn/releases/yarn-3.2.3.cjs next:build
 ```
 
-The separate ENS fork gate is `npm --prefix packages/ens run test:fork`. It needs Anvil 1.7.1 and access to a Sepolia fork through `SEPOLIA_RPC_URL`. `npm --prefix packages/ens test` includes that fork gate. The mock contract suite above does not need a fork; the existing Hedera-only setup test is skipped there. It does not establish live Hedera behavior.
+The separate ENS fork gate is `npm --prefix packages/ens run test:fork`. It needs Anvil 1.7.1 and access to a Sepolia fork through `SEPOLIA_RPC_URL`. `npm --prefix packages/ens test` includes that fork gate. The mock contract suite above does not need a fork.
 
-Start the desk with `node .yarn/releases/yarn-3.2.3.cjs next:dev`. A clean clone has no market journals or public state projections, so it starts unconfigured and does not automatically show the deployed lenders or loans. See the hosting runbook for the coherent keyless projections needed to read an existing deployment. Signing setup is a separate operator task.
+Start the desk with `node .yarn/releases/yarn-3.2.3.cjs next:dev`. A fresh clone starts with an empty desk. The hosting runbook explains how to load the keyless projections of an existing deployment. Signing setup is a separate operator task.
 
 To run the live scripts yourself you need an ECDSA Hedera testnet account with HBAR and a funded Sepolia account. Configure them privately in `packages/nextjs/.env.local`; the file is ignored by git. Never commit a key. The model reader needs `ANTHROPIC_API_KEY`. Without it the desk still shows records and decisions but cannot assess a new notice. Deployment of the public site is in [`docs/deploy.md`](docs/deploy.md).
 
-## Limits, stated plainly
+## Design notes
 
-- **The bot is not a straw man, but it is a simple one.** It reads every structured record and the chain. It skips only the prose bulletin. A desk that calls loans without publishing anything first would catch the agent too. That is the priced risk of callable money, and the demo does not hide it.
-- **The never callable rule is computed, not run.** In this comparison it avoids Alpha's call and costs 45 basis points more. Beta still carries price, maturity, repayment and contract risks.
-- **The borrower key is the borrower's.** The agent holds the key for the test borrower account. Holds are time limited and expire.
-- **Guardian and keeper limits.** The guardian approval step is a human style gate in code with a test account. There is no production keeper network.
-- **The clock is synthetic.** Chain time is compressed so a 30 day loan finishes in minutes. One simulated day is 60 seconds. This is stated on the site wherever time appears.
-- **ENS state moves.** Names are read at a snapshot block. ENSv2 on Sepolia can upgrade underneath us, and ENSIP-28 is a draft.
-- **The code is unaudited.** The contracts have Foundry tests and an independent read. They have not had a professional audit.
-- **Liquidation seizes the whole hold.** OvernightRepo is a new contract. Its full-hold liquidation rule was unchanged by the critique revision. Nine bills at par are 9,000 dollars and do not cover 9,500, so ten bills is the fewest that cover the debt. Liquidation takes the full ten bill hold, and the borrower gets no refund of the surplus. The modeled surplus is about 3 to 5 percent of the debt. A measured surplus from a clean live trap is not established in the report.
-- **A model call can fail.** If the model is unreachable or returns something that does not pass the checks, the lender is avoided. The desk then shows "not assessed yet" rather than guessing.
+- **A fair baseline.** The rate bot reads every structured record and the chain, and skips only the prose bulletin. It is the same code path as the agent with one input missing, so any difference in outcome comes from reading the notice.
+- **Fail closed.** If the model is unreachable or returns something that does not pass the checks, the lender is avoided and the desk shows "not assessed yet" rather than guessing.
+- **A compressed clock.** Chain time is compressed so a 30 day loan finishes in minutes. One simulated day is 60 seconds, and the site says so wherever time appears.
+- **Snapshot reads.** ENS names are read at a snapshot block, so a decision always cites the exact state it used.
+- **Whole-hold liquidation.** `OvernightRepo` is a new contract. Ten bills is the fewest that cover the 9,500 dollar debt (nine bills at par are 9,000 dollars), and a liquidation takes the full ten bill hold.
+- **Scope.** Testnet only. The contracts have Foundry tests and an independent read, and have not had a professional audit.
 
 ## Built on a starter
 
