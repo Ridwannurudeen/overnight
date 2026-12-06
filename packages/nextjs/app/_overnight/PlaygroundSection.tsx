@@ -236,11 +236,8 @@ function Result({ value, lender, text }: { value: PreviewResult; lender: string;
           )}
           <ul className="mt-3 divide-y divide-ov-line-subtle rounded-[10px] border border-ov-line-subtle bg-ov-s1">
             {result.verdicts.map(v => (
-              <li
-                key={v.name}
-                className="flex flex-col gap-1.5 px-3 py-2.5 sm:flex-row sm:items-start sm:justify-between"
-              >
-                <span className="font-mono text-xs text-ov-t2">{v.name}</span>
+              <li key={v.name} className="grid gap-1.5 px-3 py-2.5 sm:grid-cols-[11.5rem_1fr] sm:items-start sm:gap-3">
+                <span className="min-w-0 break-all font-mono text-xs leading-6 text-ov-t2">{v.name}</span>
                 <VerdictPill value={v} />
               </li>
             ))}
@@ -263,7 +260,6 @@ export function PlaygroundSection({ state }: { state: DashboardState }) {
   const lender = names.includes(choice) ? choice : (names[0] ?? "");
   const generation = useRef(0);
   const resultRef = useRef<HTMLDivElement>(null);
-  const submitRef = useRef<HTMLButtonElement>(null);
   const result = displayedPreview(reply, lender, text);
   useEffect(() => {
     generation.current = generation.current + 1;
@@ -301,7 +297,6 @@ export function PlaygroundSection({ state }: { state: DashboardState }) {
     setPreset({ id, text: next });
     setResult(null);
     setError("");
-    submitRef.current?.focus({ preventScroll: true });
   }
   const active = preset?.text === text ? preset.id : null;
   const off = !names.length;
@@ -418,7 +413,6 @@ export function PlaygroundSection({ state }: { state: DashboardState }) {
               </div>
               <div className="flex flex-col gap-2">
                 <button
-                  ref={submitRef}
                   className={`${buttonPrimary} w-full sm:w-auto sm:self-start`}
                   disabled={!lender || !text.trim() || busy}
                 >
